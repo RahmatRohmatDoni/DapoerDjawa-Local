@@ -30,42 +30,55 @@ interface PeriodStats {
   orders: number;
 }
 
-interface OverviewTabProps {
-  initialStats: {
-    totalRevenue?: number;
-    totalOrders?: number;
-    totalProducts?: number;
-    chartData?: {
-      today?: ChartDataItem[];
-      last7?: ChartDataItem[];
-      last30?: ChartDataItem[];
-      thisMonth?: ChartDataItem[];
-      thisYear?: ChartDataItem[];
-      allTime?: ChartDataItem[];
-    };
-    periodStats?: {
-      today?: PeriodStats;
-      last7?: PeriodStats;
-      last30?: PeriodStats;
-      thisMonth?: PeriodStats;
-      thisYear?: PeriodStats;
-      allTime?: PeriodStats;
-    };
-    topProducts?: Array<{ nama: string; terjual: number; harga: string; gambar?: string }>;
-    activeRulesCount?: number;
-    fpGrowthRules?: Array<{
-      product_a: string;
-      product_b: string;
-      product_c?: string | null;
-      support: number;
-      confidence: number;
-      lift?: number;
-      image_a?: string;
-      image_b?: string;
-      image_c?: string | null;
-    }>;
+interface DashboardStatsState {
+  totalRevenue?: number;
+  totalOrders?: number;
+  totalProducts?: number;
+  chartData?: {
+    today?: ChartDataItem[];
+    last7?: ChartDataItem[];
+    last30?: ChartDataItem[];
+    thisMonth?: ChartDataItem[];
+    thisYear?: ChartDataItem[];
+    allTime?: ChartDataItem[];
   };
+  periodStats?: {
+    today?: PeriodStats;
+    last7?: PeriodStats;
+    last30?: PeriodStats;
+    thisMonth?: PeriodStats;
+    thisYear?: PeriodStats;
+    allTime?: PeriodStats;
+  };
+  topProducts?: Array<{ nama: string; terjual: number; harga: string; gambar?: string }>;
+  activeRulesCount?: number;
+  fpGrowthRules?: Array<{
+    product_a: string;
+    product_b: string;
+    product_c?: string | null;
+    support: number;
+    confidence: number;
+    lift?: number;
+    image_a?: string;
+    image_b?: string;
+    image_c?: string | null;
+  }>;
 }
+
+const EMPTY_STATS: DashboardStatsState = {
+  totalRevenue: 0,
+  totalOrders: 0,
+  totalProducts: 0,
+  chartData: { thisMonth: [], thisYear: [], allTime: [] },
+  periodStats: {
+    thisMonth: { revenue: 0, orders: 0 },
+    thisYear: { revenue: 0, orders: 0 },
+    allTime: { revenue: 0, orders: 0 },
+  },
+  topProducts: [],
+  activeRulesCount: 0,
+  fpGrowthRules: [],
+};
 
 interface JsPDFCustom {
   lastAutoTable: {
@@ -80,17 +93,23 @@ const periodLabelMap: Record<string, string> = {
   allTime: 'Semua Waktu',
 };
 
-function OverviewTab({ initialStats }: OverviewTabProps) {
+function OverviewTab() {
   const [timeFrame, setTimeFrame] = useState<TimeFrame>('allTime');
   const [showExportMenu, setShowExportMenu] = useState(false);
+  const [isExportingPdf, setIsExportingPdf] = useState(false);
   const dropdownRef = useRef<HTMLDivElement>(null);
-  const [stats, setStats] = useState(initialStats);
+  const [stats, setStats] = useState<DashboardStatsState>(EMPTY_STATS);
   const [isLoadingStats, setIsLoadingStats] = useState(true);
   const [statsError, setStatsError] = useState<string | null>(null);
   const [statsReloadKey, setStatsReloadKey] = useState(0);
 
   useEffect(() => {
-    let isMounted = true;
+    const controller = new AbortController();
+    let didTimeout = false;
+    const timeoutId = window.setTimeout(() => {
+      didTimeout = true;
+      controller.abort();
+    }, 15000);
     const loadStats = async () => {
       try {
         const { data: { session } } = await supabase.auth.getSession();
@@ -98,29 +117,38 @@ function OverviewTab({ initialStats }: OverviewTabProps) {
           headers: {
             ...(session?.access_token ? { Authorization: `Bearer ${session.access_token}` } : {}),
           },
+          signal: controller.signal,
         });
+        const data = await res.json().catch(() => ({}));
         if (!res.ok) {
-          const errBody = await res.json().catch(() => ({}));
-          throw new Error(errBody.error || errBody.message || `Gagal memuat statistik (${res.status})`);
+          throw new Error(data.error || data.message || `Gagal memuat statistik (${res.status})`);
         }
-        const data = await res.json();
         if (!data.success) {
           throw new Error(data.error || 'Gagal memuat statistik dashboard.');
         }
-        if (isMounted) {
+        if (!controller.signal.aborted) {
           setStats(data);
           setStatsError(null);
         }
       } catch (err: unknown) {
-        if (isMounted) {
+        if (didTimeout) {
+          setStatsError('Permintaan data ringkasan melebihi batas waktu. Silakan coba lagi.');
+          return;
+        }
+        if (err instanceof DOMException && err.name === 'AbortError') return;
+        if (!controller.signal.aborted) {
           setStatsError(err instanceof Error ? err.message : 'Gagal memuat data ringkasan bisnis.');
         }
       } finally {
-        if (isMounted) setIsLoadingStats(false);
+        window.clearTimeout(timeoutId);
+        if (!controller.signal.aborted || didTimeout) setIsLoadingStats(false);
       }
     };
     void loadStats();
-    return () => { isMounted = false; };
+    return () => {
+      window.clearTimeout(timeoutId);
+      controller.abort();
+    };
   }, [statsReloadKey]);
 
   const {
@@ -219,6 +247,7 @@ function OverviewTab({ initialStats }: OverviewTabProps) {
   ];
 
   const handleRunFpGrowth = async () => {
+    if (isLoadingFpGrowth) return;
     setIsLoadingFpGrowth(true);
     try {
       const { data: { session } } = await supabase.auth.getSession();
@@ -229,12 +258,12 @@ function OverviewTab({ initialStats }: OverviewTabProps) {
           ...(session?.access_token ? { Authorization: `Bearer ${session.access_token}` } : {}),
         },
         body: JSON.stringify({ minSupport, minConfidence }),
+        signal: AbortSignal.timeout(60000),
       });
+      const res = await response.json().catch(() => ({}));
       if (!response.ok) {
-        const errBody = await response.json().catch(() => ({}));
-        throw new Error(errBody.error || `Server error ${response.status}`);
+        throw new Error(res.error || res.message || `Server error ${response.status}`);
       }
-      const res = await response.json();
       if (res.success) {
         const rulesCount = res.totalRules || 0;
         setShowFpGrowthResults(true);
@@ -248,10 +277,14 @@ function OverviewTab({ initialStats }: OverviewTabProps) {
           headers: {
             ...(session?.access_token ? { Authorization: `Bearer ${session.access_token}` } : {}),
           },
+          signal: AbortSignal.timeout(15000),
         });
-        if (!statsRes.ok) throw new Error('Request failed');
-        const statsData = await statsRes.json();
-        if (statsData.success) setStats(statsData);
+        const statsData = await statsRes.json().catch(() => ({}));
+        if (!statsRes.ok) throw new Error(statsData.error || 'Gagal memperbarui statistik dashboard.');
+        if (statsData.success) {
+          setStats(statsData);
+          setStatsError(null);
+        }
       } else {
         toast.add({ type: 'error', title: `Gagal memproses rekomendasi: ${res.error || 'Terjadi kesalahan'}` });
       }
@@ -263,7 +296,10 @@ function OverviewTab({ initialStats }: OverviewTabProps) {
   };
 
   const handleExportPDF = async (mode: TimeFrame) => {
+    if (isExportingPdf) return;
     setShowExportMenu(false);
+    setIsExportingPdf(true);
+    try {
     const { default: jsPDFLib } = await import('jspdf');
     const { default: autoTable } = await import('jspdf-autotable');
     const doc = new jsPDFLib();
@@ -525,6 +561,11 @@ function OverviewTab({ initialStats }: OverviewTabProps) {
     }
 
     doc.save(`Laporan_DapoerDjawa_${periodText}_${new Date().getTime()}.pdf`);
+    } catch {
+      toast.add({ type: 'error', title: 'Gagal membuat file PDF. Silakan coba lagi.' });
+    } finally {
+      setIsExportingPdf(false);
+    }
   };
 
   return (
@@ -537,6 +578,9 @@ function OverviewTab({ initialStats }: OverviewTabProps) {
         <div className="flex flex-col sm:flex-row sm:flex-wrap items-stretch sm:items-center gap-2 sm:gap-3">
           <div className="relative" ref={fpGrowthPanelRef}>
             <button
+              type="button"
+              aria-expanded={showFpGrowthPanel}
+              aria-haspopup="true"
               onClick={() => setShowFpGrowthPanel(!showFpGrowthPanel)}
               disabled={isLoadingFpGrowth}
               className="flex items-center justify-center gap-2 rounded-lg bg-amber-600 px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-amber-700 disabled:opacity-50 active:scale-95 w-full sm:w-auto"
@@ -559,10 +603,10 @@ function OverviewTab({ initialStats }: OverviewTabProps) {
                 <div className="space-y-4">
                   <div>
                     <div className="flex items-center justify-between mb-1.5">
-                      <label className="text-xs font-semibold text-gray-700">Minimum Support</label>
+                      <label htmlFor="fp-min-support" className="text-xs font-semibold text-gray-700">Minimum Support</label>
                       <span className="text-xs font-bold text-amber-700 bg-amber-50 px-2 py-0.5 rounded-md">{(minSupport * 100).toFixed(0)}%</span>
                     </div>
-                    <input type="range" min="1" max="50" value={minSupport * 100} onChange={(e) => setMinSupport(Number(e.target.value) / 100)} className="w-full h-2 bg-gray-200 rounded-lg appearance-none cursor-pointer accent-amber-600" />
+                    <input id="fp-min-support" type="range" min="1" max="50" value={minSupport * 100} onChange={(e) => setMinSupport(Number(e.target.value) / 100)} className="w-full h-2 bg-gray-200 rounded-lg appearance-none cursor-pointer accent-amber-600" />
                     <div className="flex justify-between text-[10px] text-gray-400 mt-1"><span>1%</span><span>50%</span></div>
                     <div className="flex items-start gap-1.5 mt-1.5 p-2 rounded-lg bg-blue-50">
                       <Info className="h-3 w-3 text-blue-500 mt-0.5 shrink-0" />
@@ -571,10 +615,10 @@ function OverviewTab({ initialStats }: OverviewTabProps) {
                   </div>
                   <div>
                     <div className="flex items-center justify-between mb-1.5">
-                      <label className="text-xs font-semibold text-gray-700">Minimum Confidence</label>
+                      <label htmlFor="fp-min-confidence" className="text-xs font-semibold text-gray-700">Minimum Confidence</label>
                       <span className="text-xs font-bold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-md">{(minConfidence * 100).toFixed(0)}%</span>
                     </div>
-                    <input type="range" min="10" max="100" value={minConfidence * 100} onChange={(e) => setMinConfidence(Number(e.target.value) / 100)} className="w-full h-2 bg-gray-200 rounded-lg appearance-none cursor-pointer accent-emerald-600" />
+                    <input id="fp-min-confidence" type="range" min="10" max="100" value={minConfidence * 100} onChange={(e) => setMinConfidence(Number(e.target.value) / 100)} className="w-full h-2 bg-gray-200 rounded-lg appearance-none cursor-pointer accent-emerald-600" />
                     <div className="flex justify-between text-[10px] text-gray-400 mt-1"><span>10%</span><span>100%</span></div>
                     <div className="flex items-start gap-1.5 mt-1.5 p-2 rounded-lg bg-blue-50">
                       <Info className="h-3 w-3 text-blue-500 mt-0.5 shrink-0" />
@@ -584,7 +628,8 @@ function OverviewTab({ initialStats }: OverviewTabProps) {
                 </div>
                 <div className="mt-4 pt-3 border-t border-gray-100">
                   <button
-                    onClick={() => { setShowFpGrowthPanel(false); handleRunFpGrowth(); }}
+                    type="button"
+                    onClick={() => { setShowFpGrowthPanel(false); void handleRunFpGrowth(); }}
                     disabled={isLoadingFpGrowth}
                     className="w-full flex items-center justify-center gap-2 rounded-lg bg-amber-600 px-4 py-2.5 text-sm font-bold text-white shadow-sm transition hover:bg-amber-700 disabled:opacity-50 active:scale-95"
                   >
@@ -598,18 +643,22 @@ function OverviewTab({ initialStats }: OverviewTabProps) {
           </div>
           <div className="relative" ref={dropdownRef}>
             <button
+              type="button"
+              aria-expanded={showExportMenu}
+              aria-haspopup="true"
+              disabled={isExportingPdf}
               onClick={() => setShowExportMenu(!showExportMenu)}
-              className="flex items-center justify-center gap-2 rounded-lg bg-blue-600 px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-blue-700 active:scale-95 w-full sm:w-auto"
+              className="flex items-center justify-center gap-2 rounded-lg bg-blue-600 px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-blue-700 disabled:opacity-50 active:scale-95 w-full sm:w-auto"
             >
               <Download className="h-4 w-4" />
-              Cetak PDF
+              {isExportingPdf ? 'Membuat PDF...' : 'Cetak PDF'}
               <ChevronDown className={`h-4 w-4 transition-transform ${showExportMenu ? 'rotate-180' : ''}`} />
             </button>
             {showExportMenu && (
               <div className="absolute right-0 top-full mt-2 w-48 origin-top-right overflow-hidden rounded-xl border border-gray-100 bg-white p-1.5 shadow-lg outline-none z-50 animate-in fade-in zoom-in-95 duration-100">
                 <div className="px-2 py-1.5 text-[10px] font-bold tracking-wider text-gray-400 uppercase">Pilih Periode</div>
                 {(['thisMonth', 'thisYear', 'allTime'] as const).map((m) => (
-                  <button key={m} onClick={() => handleExportPDF(m)} className="flex w-full items-center rounded-lg px-3 py-2 text-sm font-medium text-gray-700 transition hover:bg-blue-50 hover:text-blue-700">
+                  <button type="button" key={m} onClick={() => void handleExportPDF(m)} className="flex w-full items-center rounded-lg px-3 py-2 text-sm font-medium text-gray-700 transition hover:bg-blue-50 hover:text-blue-700">
                     Laporan {periodLabelMap[m]}
                   </button>
                 ))}
@@ -676,6 +725,7 @@ function OverviewTab({ initialStats }: OverviewTabProps) {
               {(['thisMonth', 'thisYear', 'allTime'] as const).map((m) => (
                 <button
                   key={m}
+                  type="button"
                   onClick={() => setTimeFrame(m)}
                   className={`rounded-lg px-2.5 sm:px-3.5 py-1 sm:py-1.5 text-[11px] sm:text-xs font-semibold transition-all ${
                     timeFrame === m ? 'bg-white text-amber-700 shadow-xs' : 'text-gray-500 hover:text-gray-900'

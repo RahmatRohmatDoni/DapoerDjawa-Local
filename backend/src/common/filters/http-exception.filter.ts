@@ -25,6 +25,15 @@ export class HttpExceptionFilter implements ExceptionFilter {
       return response.status(HttpStatus.BAD_REQUEST).json({ error: 'Format request body tidak valid' });
     }
 
+    if (
+      exception instanceof Error &&
+      (('status' in exception && (exception as Error & { status?: number }).status === HttpStatus.PAYLOAD_TOO_LARGE) ||
+        ('type' in exception && (exception as Error & { type?: string }).type === 'entity.too.large'))
+    ) {
+      this.logger.error(`[${method} ${url}] 413 - Ukuran request body terlalu besar`);
+      return response.status(HttpStatus.PAYLOAD_TOO_LARGE).json({ error: 'Ukuran request body terlalu besar' });
+    }
+
     if (!(exception instanceof HttpException)) {
       if (exception instanceof Error) {
         this.logger.error(`[${method} ${url}] 500 - ${exception.message}`, exception.stack);

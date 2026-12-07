@@ -30,9 +30,17 @@ export class SettingsService {
   }
 
   async createBanner(dto: CreateBannerDto, caller?: CurrentUserPayload) {
+    const payload = {
+      ...dto,
+      sort_order: dto.sort_order ?? 0,
+      is_active: dto.is_active ?? true,
+      ...(dto.promo_code !== undefined
+        ? { promo_code: dto.promo_code.trim().toUpperCase() || null }
+        : {}),
+    };
     const { data, error } = await this.supabaseService.adminClient
       .from('hero_banners')
-      .insert([dto])
+      .insert([payload])
       .select()
       .single();
     if (error) {
@@ -50,9 +58,16 @@ export class SettingsService {
   }
 
   async updateBanner(id: string, dto: UpdateBannerDto, caller?: CurrentUserPayload) {
+    const payload: Record<string, unknown> = { ...dto };
+    if (dto.promo_code !== undefined) {
+      payload.promo_code = dto.promo_code.trim().toUpperCase() || null;
+    }
+    if (Object.keys(payload).length === 0) {
+      throw new BadRequestException('Tidak ada data banner yang diperbarui');
+    }
     const { data, error } = await this.supabaseService.adminClient
       .from('hero_banners')
-      .update(dto)
+      .update(payload)
       .eq('id', id)
       .select()
       .maybeSingle();
@@ -67,7 +82,7 @@ export class SettingsService {
       await this.auditService.log({
         user_id: caller.id, user_email: caller.email, user_role: caller.role,
         action: 'update_banner', entity_type: 'banner', entity_id: id,
-        details: { title: dto.title },
+        details: { title: data.title ?? dto.title },
       });
     }
     return { success: true, data };
@@ -108,16 +123,32 @@ export class SettingsService {
   }
 
   async createPromo(dto: CreatePromoDto, caller?: CurrentUserPayload) {
+    const normalizedCode = (dto.code || '').trim().toUpperCase();
+    if (!normalizedCode) {
+      throw new BadRequestException('Kode promo wajib diisi');
+    }
     if (dto.discount_type === 'percentage' && dto.discount_value > 100) {
       throw new BadRequestException('Diskon persentase tidak boleh lebih dari 100%');
+    }
+    if (dto.max_discount !== undefined && dto.max_discount !== null && dto.max_discount < 0) {
+      throw new BadRequestException('Maksimal diskon tidak boleh negatif');
+    }
+    if (dto.min_order_value !== undefined && dto.min_order_value !== null && dto.min_order_value < 0) {
+      throw new BadRequestException('Minimal belanja tidak boleh negatif');
     }
     if (dto.start_date && dto.end_date && new Date(dto.end_date) <= new Date(dto.start_date)) {
       throw new BadRequestException('Tanggal selesai harus lebih besar dari tanggal mulai');
     }
 
+    const payload = {
+      ...dto,
+      code: normalizedCode,
+      max_discount: dto.discount_type === 'nominal' ? null : (dto.max_discount ?? null),
+    };
+
     const { data, error } = await this.supabaseService.adminClient
       .from('promo_codes')
-      .insert([dto])
+      .insert([payload])
       .select()
       .single();
     if (error) {
@@ -131,7 +162,7 @@ export class SettingsService {
       await this.auditService.log({
         user_id: caller.id, user_email: caller.email, user_role: caller.role,
         action: 'create_promo', entity_type: 'promo', entity_id: data.id,
-        details: { code: dto.code },
+        details: { code: normalizedCode },
       });
     }
     return { success: true, data };
@@ -139,6 +170,24 @@ export class SettingsService {
 
   async updatePromo(id: string, dto: UpdatePromoDto, caller?: CurrentUserPayload) {
     const supabase = this.supabaseService.adminClient;
+
+    const updatePayload: Record<string, unknown> = { ...dto };
+    if (dto.code !== undefined) {
+      const normalizedCode = dto.code.trim().toUpperCase();
+      if (!normalizedCode) {
+        throw new BadRequestException('Kode promo tidak boleh kosong');
+      }
+      updatePayload.code = normalizedCode;
+    }
+    if (Object.keys(updatePayload).length === 0) {
+      throw new BadRequestException('Tidak ada data promo yang diperbarui');
+    }
+    if (dto.max_discount !== undefined && dto.max_discount !== null && dto.max_discount < 0) {
+      throw new BadRequestException('Maksimal diskon tidak boleh negatif');
+    }
+    if (dto.min_order_value !== undefined && dto.min_order_value !== null && dto.min_order_value < 0) {
+      throw new BadRequestException('Minimal belanja tidak boleh negatif');
+    }
 
     // Fetch existing promo to validate partial updates correctly
     const { data: existing, error: fetchErr } = await supabase
@@ -157,6 +206,9 @@ export class SettingsService {
     if (effectiveType === 'percentage' && effectiveValue > 100) {
       throw new BadRequestException('Diskon persentase tidak boleh lebih dari 100%');
     }
+    if (effectiveType === 'nominal') {
+      updatePayload.max_discount = null;
+    }
 
     const effectiveStart = dto.start_date !== undefined ? dto.start_date : existing.start_date;
     const effectiveEnd = dto.end_date !== undefined ? dto.end_date : existing.end_date;
@@ -166,7 +218,7 @@ export class SettingsService {
 
     const { data, error } = await supabase
       .from('promo_codes')
-      .update(dto)
+      .update(updatePayload)
       .eq('id', id)
       .select()
       .maybeSingle();

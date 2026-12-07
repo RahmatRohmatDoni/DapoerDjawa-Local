@@ -1,7 +1,10 @@
-import { IsBoolean, IsDateString, IsIn, IsInt, IsNumber, IsOptional, IsString, Matches, MaxLength, Min, ValidateIf } from 'class-validator';
+import { Transform } from 'class-transformer';
+import { IsBoolean, IsDateString, IsIn, IsInt, IsNotEmpty, IsNumber, IsOptional, IsString, Matches, MaxLength, Min, ValidateIf } from 'class-validator';
 
 export class CreatePromoDto {
+  @Transform(({ value }) => (typeof value === 'string' ? value.trim().toUpperCase() : value))
   @IsString()
+  @IsNotEmpty({ message: 'Kode promo wajib diisi' })
   @MaxLength(50)
   @Matches(/^[A-Z0-9_]+$/, { message: 'Kode promo hanya boleh huruf kapital, angka, dan underscore' })
   code!: string;
@@ -10,19 +13,19 @@ export class CreatePromoDto {
   @IsIn(['nominal', 'percentage'])
   discount_type!: string;
 
-  @IsNumber()
+  @IsNumber({ allowNaN: false, allowInfinity: false })
   @Min(1, { message: 'Nilai diskon minimal 1' })
   discount_value!: number;
 
   @IsOptional()
   @ValidateIf((_o, v) => v !== null)
-  @IsNumber()
+  @IsNumber({ allowNaN: false, allowInfinity: false })
   @Min(0)
   max_discount?: number | null;
 
   @IsOptional()
   @ValidateIf((_o, v) => v !== null)
-  @IsNumber()
+  @IsNumber({ allowNaN: false, allowInfinity: false })
   @Min(0)
   min_order_value?: number | null;
 

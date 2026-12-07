@@ -10,6 +10,9 @@ export class AuthService {
 
   /** Delete a user from auth.users if their email domain is not @gmail.com */
   async rejectOAuthUser(userId: string, email?: string) {
+    if (!userId?.trim()) {
+      throw new BadRequestException('User ID tidak valid.');
+    }
     const normalizedEmail = (email || '').trim().toLowerCase();
     if (!normalizedEmail) {
       throw new BadRequestException('Email akun tidak ditemukan.');

@@ -1,3 +1,5 @@
+import * as crypto from 'crypto';
+
 import { BadRequestException, ConflictException, Injectable, InternalServerErrorException, Logger, NotFoundException, Optional } from '@nestjs/common';
 
 import { SupabaseService } from '../../config/supabase.config';
@@ -13,6 +15,22 @@ const VARIANT_SELECT_FIELDS = 'id, produk_id, ukuran, price, stok, berat, tinggi
 
 function escapeIlike(value: string): string {
   return value.replace(/[\\%_]/g, '\\$&');
+}
+
+function sanitizePostgrestSearch(raw: string): string {
+  return raw
+    .trim()
+    .slice(0, 100)
+    .replace(/[,()"*.\\;]/g, ' ')
+    .replace(/[%_]/g, '\\$&')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function isAlreadyRegisteredAuthError(err: { status?: number; code?: string; message?: string }): boolean {
+  if (err.status === 422) return true;
+  if (err.code === 'email_exists' || err.code === 'user_already_exists') return true;
+  return /already\s+(been\s+)?registered|already\s+exists/i.test(err.message || '');
 }
 
 @Injectable()
@@ -31,7 +49,10 @@ export class AdminService {
       .select(ADMIN_FIELDS)
       .in('role', ['admin', 'owner'])
       .order('created_at', { ascending: false });
-    if (error) throw new InternalServerErrorException(error?.message || 'Database error');
+    if (error) {
+      this.logger.error('Failed to fetch admin users:', error.message);
+      throw new InternalServerErrorException('Gagal memuat daftar admin');
+    }
     return { data: data ?? [] };
   }
 
@@ -46,7 +67,7 @@ export class AdminService {
     const supabaseAdmin = this.supabaseService.adminClient;
     const normalizedEmail = email.trim().toLowerCase();
     const escapedEmail = escapeIlike(normalizedEmail);
-    const finalNama = namaUser || normalizedEmail.split('@')[0];
+    const finalNama = namaUser.trim() || normalizedEmail.split('@')[0];
     const primaryOrigin = (frontendUrl || 'http://localhost:3000')
       .split(',')[0]
       .trim()
@@ -58,7 +79,10 @@ export class AdminService {
       .select('id_user, email, role')
       .ilike('email', escapedEmail)
       .maybeSingle();
-    if (profileError) throw new InternalServerErrorException(profileError?.message || 'Failed to create profile');
+    if (profileError) {
+      this.logger.error('Failed to check existing user profile:', profileError.message);
+      throw new InternalServerErrorException('Gagal memeriksa profil pengguna');
+    }
 
     if (existingProfile) {
       const existingRole = existingProfile.role?.toLowerCase();
@@ -72,7 +96,10 @@ export class AdminService {
         .eq('id_user', existingProfile.id_user)
         .select(ADMIN_FIELDS)
         .single();
-      if (userError) throw new InternalServerErrorException(userError?.message || 'Database error');
+      if (userError) {
+        this.logger.error('Failed to promote user to admin:', userError.message);
+        throw new InternalServerErrorException('Gagal meng-upgrade akun menjadi admin');
+      }
       if (caller) {
         await this.auditService.log({
           user_id: caller.id, user_email: caller.email, user_role: caller.role,
@@ -94,8 +121,15 @@ export class AdminService {
       redirectTo: inviteRedirectUrl,
       data: invitationMetadata,
     });
-    if (inviteError || !invited.user) {
-      throw new InternalServerErrorException(inviteError?.message || 'Failed to send invitation');
+    if (inviteError) {
+      if (isAlreadyRegisteredAuthError(inviteError)) {
+        throw new ConflictException('Email tersebut sudah terdaftar di sistem autentikasi.');
+      }
+      this.logger.error('Failed to send admin invitation:', inviteError.message);
+      throw new InternalServerErrorException('Gagal mengirim undangan admin');
+    }
+    if (!invited?.user) {
+      throw new InternalServerErrorException('Gagal mengirim undangan admin');
     }
     const authUserId = invited.user.id;
 
@@ -107,7 +141,13 @@ export class AdminService {
       )
       .select(ADMIN_FIELDS)
       .single();
-    if (userError) throw new InternalServerErrorException(userError?.message || 'Database error');
+    if (userError) {
+      if (userError.code === '23505') {
+        throw new ConflictException('User dengan email tersebut sudah terdaftar.');
+      }
+      this.logger.error('Failed to upsert invited admin profile:', userError.message);
+      throw new InternalServerErrorException('Gagal menyimpan profil admin');
+    }
 
     if (caller) {
       await this.auditService.log({
@@ -127,16 +167,22 @@ export class AdminService {
 
   async updateAdminName(userId: string, name: string, caller?: CurrentUserPayload) {
     const trimmedName = name.trim();
+    if (!trimmedName) {
+      throw new BadRequestException('Nama user wajib diisi.');
+    }
     const { data, error } = await this.supabaseService.adminClient
       .from('users')
       .update({ nama_user: trimmedName })
       .eq('id_user', userId)
       .in('role', ['admin', 'owner'])
       .select(ADMIN_FIELDS)
-      .single();
+      .maybeSingle();
     if (error) {
       this.logger.error('Failed to update admin name:', error.message);
-      throw new ConflictException('Gagal memperbarui nama admin');
+      throw new InternalServerErrorException('Gagal memperbarui nama admin');
+    }
+    if (!data) {
+      throw new NotFoundException('Admin tidak ditemukan');
     }
     if (caller) {
       await this.auditService.log({
@@ -180,14 +226,16 @@ export class AdminService {
       .range(offset, offset + safeLimit - 1);
 
     if (status?.trim()) {
-      query = query.eq('status', status.trim());
+      query = query.eq('status', status.trim().toLowerCase());
     }
 
     if (search?.trim()) {
-      const safeSearch = search.trim().replace(/[,()]/g, ' ').replace(/[%_\\]/g, '\\$&');
-      query = query.or(
-        `customer_name.ilike.%${safeSearch}%,invoice_number.ilike.%${safeSearch}%,customer_phone.ilike.%${safeSearch}%`,
-      );
+      const safeSearch = sanitizePostgrestSearch(search);
+      if (safeSearch) {
+        query = query.or(
+          `customer_name.ilike.%${safeSearch}%,invoice_number.ilike.%${safeSearch}%,customer_phone.ilike.%${safeSearch}%`,
+        );
+      }
     }
 
     const { data, error, count } = await query;
@@ -233,12 +281,16 @@ export class AdminService {
       .from('orders')
       .select('id, status, promo_code, discount')
       .eq('id', orderId)
-      .single();
-    if (fetchError || !currentOrder) {
-      throw new ConflictException('Pesanan tidak ditemukan');
+      .maybeSingle();
+    if (fetchError) {
+      this.logger.error(`Failed to fetch order ${orderId}:`, fetchError.message);
+      throw new InternalServerErrorException('Gagal memuat pesanan');
+    }
+    if (!currentOrder) {
+      throw new NotFoundException('Pesanan tidak ditemukan');
     }
 
-    const currentStatus = currentOrder.status.toLowerCase();
+    const currentStatus = (currentOrder.status || '').toLowerCase();
 
     // Idempoten: jika status di DB sudah sama dengan target (mis. sudah di-update webhook), kembalikan sukses tanpa mutasi ulang
     if (currentStatus === status) {
@@ -267,10 +319,26 @@ export class AdminService {
       .eq('id', orderId)
       .eq('status', currentStatus)
       .select('id, status')
-      .single();
-    if (error || !data) {
+      .maybeSingle();
+    if (error) {
+      this.logger.error(`Failed to update order status for ${orderId}:`, error.message);
+      throw new InternalServerErrorException('Gagal mengubah status pesanan');
+    }
+    if (!data) {
       throw new ConflictException('Gagal mengubah status pesanan (status sudah berubah oleh operasi lain)');
     }
+
+    const rollbackOrderStatus = async () => {
+      const { error: rollbackErr } = await supabase
+        .from('orders')
+        .update({ status: currentStatus })
+        .eq('id', orderId);
+      if (rollbackErr) {
+        this.logger.error(
+          `CRITICAL: Failed to roll back order ${orderId} status to ${currentStatus}: ${rollbackErr.message}`,
+        );
+      }
+    };
 
     // 2. THEN restore stock on cancel/refund
     if (['cancelled', 'refunded'].includes(status) && ['draft', 'pending', 'paid', 'cancel_requested'].includes(currentStatus)) {
@@ -302,7 +370,7 @@ export class AdminService {
           .eq('order_id', orderId);
         if (itemsError) {
           this.logger.error('Failed to fetch order items for stock restore, rolling back status:', itemsError);
-          await supabase.from('orders').update({ status: currentStatus }).eq('id', orderId);
+          await rollbackOrderStatus();
           throw new InternalServerErrorException('Gagal memuat item pesanan untuk pengembalian stok, status dikembalikan');
         }
         if (items?.length) {
@@ -318,7 +386,7 @@ export class AdminService {
                 rpcError,
               );
               await compensateRestoredStock();
-              await supabase.from('orders').update({ status: currentStatus }).eq('id', orderId);
+              await rollbackOrderStatus();
               throw new InternalServerErrorException('Gagal mengembalikan stok, status dikembalikan');
             }
             restoredItems.push({ variant_id: item.variant_id, qty: item.qty });
@@ -331,7 +399,7 @@ export class AdminService {
         if (err instanceof InternalServerErrorException) throw err;
         this.logger.error('Failed to restore stock:', err);
         await compensateRestoredStock();
-        await supabase.from('orders').update({ status: currentStatus }).eq('id', orderId);
+        await rollbackOrderStatus();
         throw new InternalServerErrorException('Gagal mengembalikan stok, status dikembalikan');
       }
     }
@@ -376,10 +444,16 @@ export class AdminService {
       .eq('id_user', userId)
       .eq('role', 'admin')
       .select('id_user, role')
-      .single();
+      .maybeSingle();
     if (error) {
+      if (error.code === 'PGRST116') {
+        throw new ConflictException('User tidak ditemukan atau role tidak dapat diubah.');
+      }
       this.logger.error('Failed to change user role:', error.message);
-      throw new ConflictException('Gagal mengubah role');
+      throw new InternalServerErrorException('Gagal mengubah role');
+    }
+    if (!data) {
+      throw new ConflictException('User tidak ditemukan atau role tidak dapat diubah.');
     }
 
     await this.auditService.log({
@@ -443,21 +517,37 @@ export class AdminService {
           .replace(/[^a-z0-9]+/g, '-')
           .replace(/^-|-$/g, '') || `produk-${Date.now()}`;
 
-      const { data: slugMatch } = await supabase
+      const { data: slugMatch, error: slugError } = await supabase
         .from('produk')
         .select('id')
         .eq('slug', baseSlug)
         .maybeSingle();
 
-      const slug = slugMatch ? `${baseSlug}-${Date.now().toString(36)}` : baseSlug;
+      if (slugError) {
+        this.logger.error('Failed to check product slug uniqueness:', slugError.message);
+        throw new InternalServerErrorException('Gagal mengecek slug produk');
+      }
 
-      const { data: newProduct, error: productError } = await supabase
+      const slug = slugMatch ? `${baseSlug}-${crypto.randomBytes(3).toString('hex')}` : baseSlug;
+
+      let { data: newProduct, error: productError } = await supabase
         .from('produk')
         .insert([{ nama_produk: namaProduk, deskripsi, slug }])
         .select('id')
         .single();
 
+      // Retry once with random suffix on concurrent slug unique collision (PG 23505)
+      if (productError?.code === '23505') {
+        const retrySlug = `${baseSlug}-${crypto.randomBytes(4).toString('hex')}`;
+        ({ data: newProduct, error: productError } = await supabase
+          .from('produk')
+          .insert([{ nama_produk: namaProduk, deskripsi, slug: retrySlug }])
+          .select('id')
+          .single());
+      }
+
       if (productError || !newProduct?.id) {
+        this.logger.error('Failed to insert parent product:', productError?.message);
         throw new InternalServerErrorException(`Gagal menyimpan produk: ${productError?.message || 'ID tidak ditemukan'}`);
       }
       productId = newProduct.id;
@@ -483,7 +573,10 @@ export class AdminService {
 
     if (variantError || !variant) {
       if (createdNewParent) {
-        await supabase.from('produk').delete().eq('id', productId);
+        const { error: cleanupErr } = await supabase.from('produk').delete().eq('id', productId);
+        if (cleanupErr) {
+          this.logger.error(`Failed to clean up orphan parent product ${productId}: ${cleanupErr.message}`);
+        }
       }
       throw new InternalServerErrorException(`Gagal menyimpan varian produk: ${variantError?.message || 'Database error'}`);
     }
@@ -508,12 +601,14 @@ export class AdminService {
 
     const { data: existing, error: fetchError } = await supabase
       .from('produk_varian')
-      .select('id, produk_id, ukuran, price, stok, img, foto_2, foto_3, produk(nama_produk)')
+      .select('id, produk_id, ukuran, price, stok, img, foto_2, foto_3, produk(nama_produk, deskripsi)')
       .eq('id', variantId)
       .maybeSingle();
 
     if (fetchError) throw new InternalServerErrorException(fetchError.message);
     if (!existing) throw new NotFoundException('Varian produk tidak ditemukan');
+
+    const joinedProduk = existing.produk as unknown as { nama_produk?: string; deskripsi?: string } | null;
 
     const parentUpdate: Record<string, unknown> = {};
     if (dto.nama_produk !== undefined) {
@@ -522,14 +617,6 @@ export class AdminService {
       parentUpdate.nama_produk = trimmedNama;
     }
     if (dto.deskripsi !== undefined) parentUpdate.deskripsi = dto.deskripsi.trim();
-
-    if (Object.keys(parentUpdate).length > 0) {
-      const { error: parentError } = await supabase
-        .from('produk')
-        .update(parentUpdate)
-        .eq('id', existing.produk_id);
-      if (parentError) throw new InternalServerErrorException(`Gagal memperbarui data induk: ${parentError.message}`);
-    }
 
     const variantUpdate: Record<string, unknown> = {};
     if (dto.ukuran !== undefined) {
@@ -543,8 +630,35 @@ export class AdminService {
     if (dto.tinggi !== undefined) variantUpdate.tinggi = dto.tinggi;
     if (dto.diameter !== undefined) variantUpdate.diameter = dto.diameter;
     if (dto.img !== undefined) variantUpdate.img = dto.img;
-    if (dto.foto_2 !== undefined) variantUpdate.foto_2 = dto.foto_2;
-    if (dto.foto_3 !== undefined) variantUpdate.foto_3 = dto.foto_3;
+    if (dto.foto_2 !== undefined) variantUpdate.foto_2 = dto.foto_2 === '' ? null : dto.foto_2;
+    if (dto.foto_3 !== undefined) variantUpdate.foto_3 = dto.foto_3 === '' ? null : dto.foto_3;
+
+    let parentUpdated = false;
+    if (Object.keys(parentUpdate).length > 0) {
+      const { error: parentError } = await supabase
+        .from('produk')
+        .update(parentUpdate)
+        .eq('id', existing.produk_id);
+      if (parentError) throw new InternalServerErrorException(`Gagal memperbarui data induk: ${parentError.message}`);
+      parentUpdated = true;
+    }
+
+    const rollbackParentUpdate = async () => {
+      if (!parentUpdated || !joinedProduk) return;
+      const restore: Record<string, unknown> = {};
+      if ('nama_produk' in parentUpdate && joinedProduk.nama_produk !== undefined) {
+        restore.nama_produk = joinedProduk.nama_produk;
+      }
+      if ('deskripsi' in parentUpdate && joinedProduk.deskripsi !== undefined) {
+        restore.deskripsi = joinedProduk.deskripsi;
+      }
+      if (Object.keys(restore).length > 0) {
+        const { error: rbErr } = await supabase.from('produk').update(restore).eq('id', existing.produk_id);
+        if (rbErr) {
+          this.logger.error(`Failed to roll back parent product ${existing.produk_id}: ${rbErr.message}`);
+        }
+      }
+    };
 
     let updated: Record<string, unknown>;
     if (Object.keys(variantUpdate).length > 0) {
@@ -553,9 +667,14 @@ export class AdminService {
         .update(variantUpdate)
         .eq('id', variantId)
         .select(VARIANT_SELECT_FIELDS)
-        .single();
-      if (variantError || !variantData) {
-        throw new InternalServerErrorException(`Gagal memperbarui varian: ${variantError?.message || 'Database error'}`);
+        .maybeSingle();
+      if (variantError) {
+        await rollbackParentUpdate();
+        throw new InternalServerErrorException(`Gagal memperbarui varian: ${variantError.message}`);
+      }
+      if (!variantData) {
+        await rollbackParentUpdate();
+        throw new NotFoundException('Varian produk tidak ditemukan');
       }
       updated = variantData as unknown as Record<string, unknown>;
     } else {
@@ -563,14 +682,16 @@ export class AdminService {
         .from('produk_varian')
         .select(VARIANT_SELECT_FIELDS)
         .eq('id', variantId)
-        .single();
-      if (refetchError || !freshVariant) {
-        throw new InternalServerErrorException(`Gagal memuat varian terbaru: ${refetchError?.message || 'Database error'}`);
+        .maybeSingle();
+      if (refetchError) {
+        throw new InternalServerErrorException(`Gagal memuat varian terbaru: ${refetchError.message}`);
+      }
+      if (!freshVariant) {
+        throw new NotFoundException('Varian produk tidak ditemukan');
       }
       updated = freshVariant as unknown as Record<string, unknown>;
     }
 
-    const joinedProduk = existing.produk as unknown as { nama_produk?: string } | null;
     if (caller) {
       await this.auditService.log({
         user_id: caller.id,
@@ -607,11 +728,13 @@ export class AdminService {
     if (fetchError) throw new InternalServerErrorException(fetchError.message);
     if (!existing) throw new NotFoundException('Varian produk tidak ditemukan');
 
-    const { error: deleteError } = await supabase
+    const { data: deletedRows, error: deleteError } = await supabase
       .from('produk_varian')
       .delete()
-      .eq('id', variantId);
+      .eq('id', variantId)
+      .select('id');
     if (deleteError) throw new InternalServerErrorException(`Gagal menghapus produk: ${deleteError.message}`);
+    if (!deletedRows?.length) throw new NotFoundException('Varian produk tidak ditemukan');
 
     const { count, error: countError } = await supabase
       .from('produk_varian')
@@ -619,7 +742,10 @@ export class AdminService {
       .eq('produk_id', existing.produk_id);
 
     if (!countError && count === 0) {
-      await supabase.from('produk').delete().eq('id', existing.produk_id);
+      const { error: parentDeleteErr } = await supabase.from('produk').delete().eq('id', existing.produk_id);
+      if (parentDeleteErr) {
+        this.logger.warn(`Failed to delete orphan parent product ${existing.produk_id}: ${parentDeleteErr.message}`);
+      }
     }
 
     const joinedProduk = existing.produk as unknown as { nama_produk?: string } | null;

@@ -16,6 +16,7 @@ export default function ForgotPassForm() {
 
   const handleResetPassword = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isLoading) return;
     const cleanEmail = email.trim();
 
     if (!cleanEmail) {

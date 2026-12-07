@@ -91,7 +91,12 @@ export default function AuditTab() {
   const [entityFilter, setEntityFilter] = useState('');
 
   useEffect(() => {
-    let isMounted = true;
+    const controller = new AbortController();
+    let didTimeout = false;
+    const timeoutId = window.setTimeout(() => {
+      didTimeout = true;
+      controller.abort();
+    }, 15000);
     const fetchLogs = async () => {
       setIsLoading(true);
       setError(null);
@@ -107,28 +112,43 @@ export default function AuditTab() {
           headers: {
             ...(session?.access_token ? { Authorization: `Bearer ${session.access_token}` } : {}),
           },
+          signal: controller.signal,
         });
+        const body = (await res.json().catch(() => ({}))) as Partial<AuditResponse> & {
+          error?: string;
+          message?: string;
+        };
         if (!res.ok) {
-          const errBody = await res.json().catch(() => ({}));
-          throw new Error(errBody.error || errBody.message || 'Gagal memuat log aktivitas');
+          throw new Error(body.error || body.message || 'Gagal memuat log aktivitas');
         }
-        const result: AuditResponse = await res.json();
-        if (!isMounted) return;
-        setLogs(result.data ?? []);
-        setTotalPages(Math.max(1, result.totalPages ?? 1));
-        setTotal(result.total ?? 0);
+        if (controller.signal.aborted) return;
+        setLogs(Array.isArray(body.data) ? body.data : []);
+        setTotalPages(Math.max(1, body.totalPages ?? 1));
+        setTotal(body.total ?? 0);
       } catch (err: unknown) {
-        if (!isMounted) return;
+        if (didTimeout) {
+          setLogs([]);
+          setTotal(0);
+          setTotalPages(1);
+          setError('Permintaan melebihi batas waktu. Silakan coba lagi.');
+          return;
+        }
+        if (err instanceof DOMException && err.name === 'AbortError') return;
+        if (controller.signal.aborted) return;
         setLogs([]);
         setTotal(0);
         setTotalPages(1);
         setError(err instanceof Error ? err.message : 'Gagal memuat log aktivitas');
       } finally {
-        if (isMounted) setIsLoading(false);
+        window.clearTimeout(timeoutId);
+        if (!controller.signal.aborted || didTimeout) setIsLoading(false);
       }
     };
     void fetchLogs();
-    return () => { isMounted = false; };
+    return () => {
+      window.clearTimeout(timeoutId);
+      controller.abort();
+    };
   }, [currentPage, entityFilter, reloadKey]);
 
   return (
@@ -145,6 +165,7 @@ export default function AuditTab() {
           <select
             value={entityFilter}
             onChange={(e) => { setEntityFilter(e.target.value); setCurrentPage(1); }}
+            aria-label="Filter tipe entitas log aktivitas"
             className="border border-gray-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-black/10"
           >
             {ENTITY_FILTERS.map((f) => (
@@ -223,6 +244,7 @@ export default function AuditTab() {
           </p>
           <div className="flex gap-2">
             <Button
+              type="button"
               variant="outline"
               size="sm"
               onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
@@ -232,6 +254,7 @@ export default function AuditTab() {
               Sebelumnya
             </Button>
             <Button
+              type="button"
               variant="outline"
               size="sm"
               onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}

@@ -49,6 +49,7 @@ export default function SignUpForm() {
 
   const handleSignUp = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isLoading) return;
     const cleanName = name.trim();
     const cleanEmail = email.trim().toLowerCase();
     if (!cleanName || !cleanEmail || !password) {
@@ -85,6 +86,7 @@ export default function SignUpForm() {
   };
 
   const handleVerifyOtp = async () => {
+    if (isVerifying) return;
     const code = otp.join('');
     if (code.length !== OTP_LENGTH) {
       return toast.add({ title: 'Kode Tidak Lengkap', description: `Masukkan ${OTP_LENGTH} digit kode OTP.`, type: 'error' });
@@ -107,7 +109,7 @@ export default function SignUpForm() {
   };
 
   const handleResendOtp = async () => {
-    if (resendTimer > 0) return;
+    if (resendTimer > 0 || isVerifying) return;
     setIsVerifying(true);
     const { error } = await supabase.auth.resend({
       type: 'signup',
@@ -125,6 +127,7 @@ export default function SignUpForm() {
   };
 
   const handleGoogleSignup = async () => {
+    if (isLoading) return;
     setIsLoading(true);
     const { error } = await supabase.auth.signInWithOAuth({
       provider: 'google',
@@ -176,14 +179,14 @@ export default function SignUpForm() {
             {resendTimer > 0 ? (
               <span className="text-gray-400">Kirim ulang dalam {resendTimer}s</span>
             ) : (
-              <button onClick={handleResendOtp} disabled={isVerifying} className="font-semibold text-black hover:underline disabled:opacity-50">
+              <button type="button" onClick={handleResendOtp} disabled={isVerifying} className="font-semibold text-black hover:underline disabled:opacity-50">
                 Kirim Ulang
               </button>
             )}
           </div>
 
           <div className="mt-3 text-center">
-            <button onClick={() => { setStep('form'); setOtp(Array(OTP_LENGTH).fill('')); }} className="text-xs text-gray-400 hover:text-gray-600 hover:underline">
+            <button type="button" onClick={() => { setStep('form'); setOtp(Array(OTP_LENGTH).fill('')); }} className="text-xs text-gray-400 hover:text-gray-600 hover:underline">
               Ganti email
             </button>
           </div>

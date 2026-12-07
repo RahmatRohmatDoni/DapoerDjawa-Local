@@ -2,7 +2,7 @@
 import { notFound, permanentRedirect } from 'next/navigation';
 
 import { Footer } from '@/components/layout/Footer';
-import { API_URL } from '@/lib/api';
+import { API_URL, safeJson } from '@/lib/api';
 import { escapeJsonLd } from '@/lib/sanitize';
 import { STORE_NAME } from '@/lib/store-defaults';
 import { getPublicServerSupabase } from '@/lib/supabase-server';
@@ -109,13 +109,19 @@ export default async function DetailPage({ params }: { params: Promise<{ id: str
   try {
     const recRes = await fetch(
       `${API_URL}/analytics/recommendations?product=${encodeURIComponent(product.nama_produk)}`,
-      { next: { revalidate: 300 } }
+      { next: { revalidate: 300 }, signal: AbortSignal.timeout(5000) }
     );
-    const recData = await recRes.json();
+    if (recRes.ok) {
+      const recData = await safeJson<{
+        success?: boolean;
+        recommendations?: typeof fpGrowthProducts;
+        source?: string;
+      }>(recRes);
 
-    if (recData.success && recData.recommendations?.length > 0) {
-      fpGrowthProducts = recData.recommendations;
-      recommendationSource = recData.source;
+      if (recData.success && recData.recommendations?.length) {
+        fpGrowthProducts = recData.recommendations;
+        recommendationSource = recData.source || 'none';
+      }
     }
   } catch (err) {
     console.error('[FP-Growth] Gagal fetch rekomendasi:', err instanceof Error ? err.message : err);

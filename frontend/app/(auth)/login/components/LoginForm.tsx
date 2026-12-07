@@ -21,6 +21,7 @@ export default function LoginForm() {
 
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isLoading) return;
     if (!email || !password) {
       return toast.add({ type: 'error', title: 'Ups, Perhatian!', description: 'Email dan Password wajib diisi.' });
     }
@@ -41,6 +42,7 @@ export default function LoginForm() {
   };
 
   const handleGoogleLogin = async () => {
+    if (isLoading) return;
     setIsLoading(true);
     const { error } = await supabase.auth.signInWithOAuth({
       provider: 'google',

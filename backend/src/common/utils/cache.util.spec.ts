@@ -101,4 +101,22 @@ describe('MemoryCache', () => {
     expect(bounded.get('a')).toBe(10);
     expect(bounded.get('b')).toBe(2);
   });
+
+  it('does not cache entries with non-positive or NaN TTL', () => {
+    cache.set('k', 'old', 60_000);
+    cache.set('k', 'new', 0);
+    expect(cache.get('k')).toBeNull();
+
+    cache.set('nan-key', 'val', Number.NaN);
+    expect(cache.get('nan-key')).toBeNull();
+
+    cache.set('neg-key', 'val', -100);
+    expect(cache.get('neg-key')).toBeNull();
+  });
+
+  it('falls back to default bound when maxEntries is NaN', () => {
+    const c = new MemoryCache(Number.NaN);
+    c.set('x', 1, 60_000);
+    expect(c.get('x')).toBe(1);
+  });
 });

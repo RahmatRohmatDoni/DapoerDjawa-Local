@@ -74,12 +74,15 @@ describe('SettingsService', () => {
   });
 
   describe('createBanner', () => {
-    it('creates and returns banner and awaits audit log', async () => {
-      const created = { id: '1', title: 'New' };
+    it('creates and returns banner with defaults and normalized promo_code', async () => {
+      const created = { id: '1', title: 'New', sort_order: 0, is_active: true, promo_code: 'HEMAT10' };
       chain.single.mockResolvedValueOnce({ data: created, error: null });
 
-      const result = await service.createBanner({ title: 'New' } as any, caller);
+      const result = await service.createBanner({ title: 'New', promo_code: ' hemat10 ' } as any, caller);
 
+      expect(chain.insert).toHaveBeenCalledWith([
+        expect.objectContaining({ sort_order: 0, is_active: true, promo_code: 'HEMAT10' }),
+      ]);
       expect(result).toEqual({ success: true, data: created });
       expect(auditLog).toHaveBeenCalledWith(expect.objectContaining({ action: 'create_banner', entity_id: '1' }));
     });
@@ -102,17 +105,21 @@ describe('SettingsService', () => {
       expect(auditLog).toHaveBeenCalledWith(expect.objectContaining({ action: 'update_banner', entity_id: '1' }));
     });
 
+    it('throws BadRequestException on empty update payload', async () => {
+      await expect(service.updateBanner('1', {} as any, caller)).rejects.toThrow(BadRequestException);
+    });
+
     it('throws NotFoundException when banner does not exist', async () => {
       chain.maybeSingle.mockResolvedValueOnce({ data: null, error: null });
 
-      await expect(service.updateBanner('999', {} as any, caller)).rejects.toThrow(NotFoundException);
+      await expect(service.updateBanner('999', { title: 'X' } as any, caller)).rejects.toThrow(NotFoundException);
       expect(auditLog).not.toHaveBeenCalled();
     });
 
     it('throws InternalServerErrorException on DB error', async () => {
       chain.maybeSingle.mockResolvedValueOnce({ data: null, error: { message: 'db failure' } });
 
-      await expect(service.updateBanner('999', {} as any)).rejects.toThrow(InternalServerErrorException);
+      await expect(service.updateBanner('999', { title: 'X' } as any)).rejects.toThrow(InternalServerErrorException);
     });
   });
 
@@ -161,32 +168,45 @@ describe('SettingsService', () => {
   });
 
   describe('createPromo', () => {
-    it('creates promo successfully', async () => {
-      const promo = { id: '1', code: 'SAVE10' };
+    it('creates promo successfully, normalizes code, and clears max_discount for nominal promos', async () => {
+      const promo = { id: '1', code: 'SAVE10', max_discount: null };
       chain.single.mockResolvedValueOnce({ data: promo, error: null });
 
       const result = await service.createPromo(
         {
-          code: 'SAVE10',
+          code: '  save10  ',
           discount_type: 'nominal',
           discount_value: 5000,
+          max_discount: 20000,
         } as any,
         caller,
       );
 
+      expect(chain.insert).toHaveBeenCalledWith([
+        expect.objectContaining({ code: 'SAVE10', max_discount: null }),
+      ]);
       expect(result).toEqual({ success: true, data: promo });
       expect(auditLog).toHaveBeenCalledWith(expect.objectContaining({ action: 'create_promo', entity_id: '1' }));
     });
 
-    it('rejects percentage discount > 100', async () => {
+    it('rejects percentage discount > 100 and negative max_discount/min_order_value', async () => {
       await expect(
-        service.createPromo({ discount_type: 'percentage', discount_value: 150 } as any),
+        service.createPromo({ code: 'PCT', discount_type: 'percentage', discount_value: 150 } as any),
+      ).rejects.toThrow(BadRequestException);
+
+      await expect(
+        service.createPromo({ code: 'NEG1', discount_type: 'percentage', discount_value: 10, max_discount: -5 } as any),
+      ).rejects.toThrow(BadRequestException);
+
+      await expect(
+        service.createPromo({ code: 'NEG2', discount_type: 'nominal', discount_value: 1000, min_order_value: -1 } as any),
       ).rejects.toThrow(BadRequestException);
     });
 
     it('rejects end_date before or equal to start_date', async () => {
       await expect(
         service.createPromo({
+          code: 'DATE1',
           discount_type: 'nominal',
           discount_value: 1000,
           start_date: '2026-12-01T00:00:00Z',
@@ -196,6 +216,7 @@ describe('SettingsService', () => {
 
       await expect(
         service.createPromo({
+          code: 'DATE2',
           discount_type: 'nominal',
           discount_value: 1000,
           start_date: '2026-12-01T00:00:00Z',
@@ -216,7 +237,7 @@ describe('SettingsService', () => {
       chain.single.mockResolvedValueOnce({ data: null, error: { message: 'db down' } });
 
       await expect(
-        service.createPromo({ discount_type: 'nominal', discount_value: 1000 } as any),
+        service.createPromo({ code: 'ERR', discount_type: 'nominal', discount_value: 1000 } as any),
       ).rejects.toThrow(InternalServerErrorException);
     });
   });
@@ -287,12 +308,34 @@ describe('SettingsService', () => {
       await expect(service.updatePromo('1', { code: 'EXISTING' } as any)).rejects.toThrow(BadRequestException);
     });
 
+    it('throws BadRequestException on empty update payload', async () => {
+      await expect(service.updatePromo('1', {} as any)).rejects.toThrow(BadRequestException);
+    });
+
+    it('normalizes code and clears max_discount when switching promo to nominal', async () => {
+      const existing = { discount_type: 'percentage', discount_value: 15, start_date: null, end_date: null };
+      const updated = { id: '1', code: 'FLAT5K', discount_type: 'nominal', max_discount: null };
+      chain.maybeSingle.mockResolvedValueOnce({ data: existing, error: null });
+      chain.maybeSingle.mockResolvedValueOnce({ data: updated, error: null });
+
+      const result = await service.updatePromo(
+        '1',
+        { code: ' flat5k ', discount_type: 'nominal', discount_value: 5000 } as any,
+        caller,
+      );
+
+      expect(chain.update).toHaveBeenCalledWith(
+        expect.objectContaining({ code: 'FLAT5K', discount_type: 'nominal', max_discount: null }),
+      );
+      expect(result).toEqual({ success: true, data: updated });
+    });
+
     it('throws InternalServerErrorException on DB update error', async () => {
       const existing = { discount_type: 'nominal', discount_value: 5000, start_date: null, end_date: null };
       chain.maybeSingle.mockResolvedValueOnce({ data: existing, error: null });
       chain.maybeSingle.mockResolvedValueOnce({ data: null, error: { message: 'db error' } });
 
-      await expect(service.updatePromo('999', {} as any)).rejects.toThrow(InternalServerErrorException);
+      await expect(service.updatePromo('999', { discount_value: 2000 } as any)).rejects.toThrow(InternalServerErrorException);
     });
   });
 
@@ -346,14 +389,23 @@ describe('SettingsService', () => {
       expect(errors).toHaveLength(0);
     });
 
-    it('CreatePromoDto rejects non-integer usage_limit', async () => {
-      const dto = plainToInstance(CreatePromoDto, {
+    it('CreatePromoDto transforms lowercase/padded code to uppercase and rejects non-integer usage_limit', async () => {
+      const validDto = plainToInstance(CreatePromoDto, {
+        code: '  hemat_10  ',
+        discount_type: 'nominal',
+        discount_value: 10000,
+        usage_limit: 5,
+      });
+      expect(validDto.code).toBe('HEMAT_10');
+      expect(await validate(validDto)).toHaveLength(0);
+
+      const invalidDto = plainToInstance(CreatePromoDto, {
         code: 'HEMAT10',
         discount_type: 'nominal',
         discount_value: 10000,
         usage_limit: 2.5,
       });
-      const errors = await validate(dto);
+      const errors = await validate(invalidDto);
       expect(errors.map((e) => e.property)).toContain('usage_limit');
     });
   });

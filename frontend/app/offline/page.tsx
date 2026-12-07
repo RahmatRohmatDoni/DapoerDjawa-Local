@@ -25,6 +25,7 @@ export default function OfflinePage() {
         Koneksi internet tidak tersedia. Periksa koneksi Anda dan coba lagi.
       </p>
       <button
+        type="button"
         onClick={() => window.location.reload()}
         className="px-6 py-3 bg-amber-600 text-white rounded-xl font-semibold hover:bg-amber-700 transition-colors"
       >

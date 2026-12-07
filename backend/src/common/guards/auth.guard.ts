@@ -24,7 +24,9 @@ export class AuthGuard implements CanActivate {
   async canActivate(ctx: ExecutionContext): Promise<boolean> {
     const request = ctx.switchToHttp().getRequest();
     const authHeader = request.headers['authorization'];
-    if (!authHeader) throw new UnauthorizedException('Authorization header diperlukan');
+    if (typeof authHeader !== 'string' || !authHeader) {
+      throw new UnauthorizedException('Authorization header diperlukan');
+    }
     if (!authHeader.toLowerCase().startsWith('bearer ')) {
       throw new UnauthorizedException('Format authorization header tidak valid');
     }
@@ -52,7 +54,8 @@ export class AuthGuard implements CanActivate {
       ctx.getHandler(),
       ctx.getClass(),
     ]);
-    if (requiredRoles?.length && (!normalizedRole || !requiredRoles.includes(normalizedRole))) {
+    const normalizedRequired = requiredRoles?.map((r) => r.toLowerCase());
+    if (normalizedRequired?.length && (!normalizedRole || !normalizedRequired.includes(normalizedRole))) {
       throw new ForbiddenException('Akses ditolak — role tidak sesuai');
     }
     return true;

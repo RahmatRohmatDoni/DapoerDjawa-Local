@@ -495,6 +495,57 @@ describe('AnalyticsService', () => {
       expect(result.totalOrders).toBe(1001);
       expect(result.totalRevenue).toBe(1000 * 10000 + 25000);
     });
+
+    it('buckets today, hourly, daily, and thisMonth deterministically in WITA (UTC+8) regardless of server TZ', async () => {
+      // Fix "now" to 2026-04-10 02:30:00 WITA (= 2026-04-09 18:30:00 UTC)
+      const fixedNowMs = Date.UTC(2026, 3, 9, 18, 30, 0);
+      const dateNowSpy = jest.spyOn(Date, 'now').mockReturnValue(fixedNowMs);
+
+      try {
+        const orders = [
+          // 2026-04-10 01:15 WITA (= 2026-04-09T17:15:00Z) -> TODAY in WITA, hour 01:00, day "10 Apr"
+          {
+            id: 'wita-today',
+            grand_total: 100000,
+            created_at: '2026-04-09T17:15:00.000Z',
+            order_items: [{ product_name: 'Nastar', price: 100000, qty: 1 }],
+          },
+          // 2026-04-09 23:59 WITA (= 2026-04-09T15:59:00Z) -> YESTERDAY in WITA, day "9 Apr"
+          {
+            id: 'wita-yesterday',
+            grand_total: 50000,
+            created_at: '2026-04-09T15:59:00.000Z',
+            order_items: [{ product_name: 'Nastar', price: 50000, qty: 1 }],
+          },
+          // 2026-04-01 00:30 WITA (= 2026-03-31T16:30:00Z) -> THIS MONTH in WITA, day "1 Apr"
+          {
+            id: 'wita-month-start',
+            grand_total: 75000,
+            created_at: '2026-03-31T16:30:00.000Z',
+            order_items: [{ product_name: 'Kastengel', price: 75000, qty: 1 }],
+          },
+        ];
+
+        const p = service.getDashboardStats('thisMonth');
+        await tick();
+        // Verify DB query used WITA month start (2026-03-31T16:00:00.000Z), NOT UTC (2026-04-01T00:00:00.000Z)
+        expect(chains[0].gte).toHaveBeenCalledWith('created_at', '2026-03-31T16:00:00.000Z');
+        chains[0]._resolve({ data: orders, error: null });
+        chains[1]._resolve({ count: 2, error: null });
+        chains[2]._resolve({ data: [], error: null });
+        chains[3]._resolve({ data: [], error: null });
+
+        const result = await p;
+        // Only wita-today belongs to today (2026-04-10 WITA)
+        expect(result.periodStats.today).toEqual({ revenue: 100000, orders: 1 });
+        expect(result.chartData.today[1]).toEqual({ name: '01:00', revenue: 100000, orders: 1 });
+        // All 3 orders belong to April 2026 in WITA
+        expect(result.periodStats.thisMonth).toEqual({ revenue: 225000, orders: 3 });
+        expect(result.chartData.thisMonth.map((d) => d.name)).toEqual(['1 Apr', '9 Apr', '10 Apr']);
+      } finally {
+        dateNowSpy.mockRestore();
+      }
+    });
   });
 
   // =========================================================================

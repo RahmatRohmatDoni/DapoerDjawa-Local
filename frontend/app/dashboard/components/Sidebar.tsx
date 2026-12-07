@@ -21,12 +21,20 @@ const NAV_ITEMS: { id: Tab; label: string; roles: Role[] }[] = [
 ];
 
 export default function Sidebar({ role, activeTab, setActiveTab, open, onClose }: SidebarProps) {
-  // Lock body scroll when drawer open on mobile
+  // Lock body scroll and support Escape key when mobile drawer is open
   useEffect(() => {
     if (open) document.body.style.overflow = 'hidden';
     else document.body.style.overflow = '';
-    return () => { document.body.style.overflow = ''; };
-  }, [open]);
+
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (open && event.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.body.style.overflow = '';
+      window.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [open, onClose]);
 
   const handleTabClick = (tab: Tab) => {
     setActiveTab(tab);
@@ -39,12 +47,14 @@ export default function Sidebar({ role, activeTab, setActiveTab, open, onClose }
         <p className="text-xs text-gray-500 font-medium uppercase tracking-wider">Role Sesi</p>
         <p className="text-sm font-bold text-gray-800 capitalize">{role}</p>
       </div>
-      <nav className="flex flex-col gap-1">
+      <nav aria-label="Navigasi dashboard" className="flex flex-col gap-1">
         {NAV_ITEMS
           .filter((item) => item.roles.includes(role))
           .map((item) => (
             <button
               key={item.id}
+              type="button"
+              aria-current={activeTab === item.id ? 'page' : undefined}
               onClick={() => handleTabClick(item.id)}
               className={`whitespace-nowrap text-left px-3 sm:px-4 py-2.5 sm:py-2.5 rounded-lg text-xs sm:text-sm font-medium transition-colors ${
                 activeTab === item.id
@@ -68,6 +78,7 @@ export default function Sidebar({ role, activeTab, setActiveTab, open, onClose }
 
       {/* Mobile drawer overlay */}
       <div
+        aria-hidden={!open}
         className={`md:hidden fixed inset-0 z-50 transition-opacity duration-300 ${open ? 'opacity-100 pointer-events-auto' : 'opacity-0 pointer-events-none'}`}
       >
         {/* Backdrop */}
@@ -80,6 +91,7 @@ export default function Sidebar({ role, activeTab, setActiveTab, open, onClose }
           <div className="flex items-center justify-between p-4 border-b">
             <span className="text-sm font-bold text-gray-800">Menu Dashboard</span>
             <button
+              type="button"
               onClick={onClose}
               className="w-8 h-8 flex items-center justify-center rounded-full hover:bg-gray-100 transition-colors"
               aria-label="Tutup menu"

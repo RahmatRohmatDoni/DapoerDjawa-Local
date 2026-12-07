@@ -17,9 +17,15 @@ export class OrdersController {
     @Query('code') code: string,
     @Query('subtotal') subtotal: string,
   ) {
-    const numSubtotal = Number(subtotal) || 0;
-    if (numSubtotal <= 0) throw new BadRequestException('Subtotal harus lebih dari 0');
-    return this.ordersService.validatePromo(code, numSubtotal);
+    const trimmedCode = typeof code === 'string' ? code.trim() : '';
+    if (!trimmedCode) throw new BadRequestException('Kode promo harus diisi.');
+    if (trimmedCode.length > 50) throw new BadRequestException('Kode promo maksimal 50 karakter.');
+
+    const numSubtotal = Number(subtotal);
+    if (!Number.isFinite(numSubtotal) || numSubtotal <= 0) {
+      throw new BadRequestException('Subtotal harus lebih dari 0');
+    }
+    return this.ordersService.validatePromo(trimmedCode, numSubtotal);
   }
 
   @Post('checkout')

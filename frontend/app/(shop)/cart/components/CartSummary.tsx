@@ -6,7 +6,7 @@ import { Loader2 } from 'lucide-react';
 import { useMutation } from '@tanstack/react-query';
 
 import { supabase } from '@/lib/supabase';
-import { API_URL } from '@/lib/api';
+import { API_URL, fetchWithTimeout, safeJson } from '@/lib/api';
 import { Button } from '@/components/ui/button';
 import { toast } from '@/components/ui/toast';
 
@@ -62,14 +62,24 @@ export default function CartSummary({ subtotal, cartCount, isCartLoading, onChec
       try {
         const { data: { session } } = await supabase.auth.getSession();
         if (!session?.access_token) return;
-        const res = await fetch(
+        const res = await fetchWithTimeout(
           `${API_URL}/orders/validate-promo?code=${encodeURIComponent(appliedPromo.code)}&subtotal=${subtotal}`,
           {
             headers: { Authorization: `Bearer ${session.access_token}` },
             signal: controller.signal,
           },
+          15000,
         );
-        const result = await res.json();
+        const result = await safeJson<{
+          code?: string;
+          discount_type?: string;
+          discount_value?: number;
+          max_discount?: number | null;
+          min_order_value?: number | null;
+          discount_amount?: number;
+          error?: string;
+          message?: string;
+        }>(res);
         if (!res.ok) {
           const errMsg = result.error || result.message || 'Promo tidak lagi memenuhi syarat.';
           setAppliedPromo(null);
@@ -78,12 +88,12 @@ export default function CartSummary({ subtotal, cartCount, isCartLoading, onChec
           return;
         }
         setAppliedPromo({
-          code: result.code,
+          code: result.code || appliedPromo.code,
           type: result.discount_type === 'nominal' ? 'fixed' : 'percentage',
-          value: result.discount_value,
-          maxDiscount: result.max_discount,
+          value: result.discount_value ?? appliedPromo.value,
+          maxDiscount: result.max_discount ?? appliedPromo.maxDiscount,
           minOrderValue: result.min_order_value ?? appliedPromo.minOrderValue ?? null,
-          discountAmount: result.discount_amount,
+          discountAmount: result.discount_amount ?? appliedPromo.discountAmount,
           validatedSubtotal: subtotal,
         });
         setPromoError('');
@@ -111,11 +121,21 @@ export default function CartSummary({ subtotal, cartCount, isCartLoading, onChec
       const { data: { session } } = await supabase.auth.getSession();
       if (!session?.access_token) throw new Error('Silakan login terlebih dahulu.');
 
-      const res = await fetch(
+      const res = await fetchWithTimeout(
         `${API_URL}/orders/validate-promo?code=${encodeURIComponent(code)}&subtotal=${subtotal}`,
         { headers: { Authorization: `Bearer ${session.access_token}` } },
+        15000,
       );
-      const result = await res.json();
+      const result = await safeJson<{
+        code: string;
+        discount_type: string;
+        discount_value: number;
+        max_discount?: number | null;
+        min_order_value?: number | null;
+        discount_amount: number;
+        error?: string;
+        message?: string;
+      }>(res);
       if (!res.ok) throw new Error(result.error || result.message || 'Gagal memvalidasi promo.');
       return result;
     },

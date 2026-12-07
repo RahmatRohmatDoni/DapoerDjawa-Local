@@ -26,10 +26,13 @@ export class ShippingService {
   constructor(private configService: ConfigService) {}
 
   async getRates(destination: string, weight?: number, length?: number, width?: number, height?: number, itemValue?: number) {
+    const trimmedDestination = typeof destination === 'string' ? destination.trim() : '';
+    if (!trimmedDestination) return { data: [] };
+
     const biteshipApiKey = this.configService.getOrThrow<string>('BITESHIP_API_KEY');
     const payload = {
       origin_area_id: this.configService.get('BITESHIP_ORIGIN_AREA_ID', ''),
-      destination_area_id: destination,
+      destination_area_id: trimmedDestination,
       couriers: 'jne,jnt,sicepat,anteraja,ninja',
       items: [{
         name: 'Pesanan Produk',
@@ -54,20 +57,30 @@ export class ShippingService {
         return { data: [], error: 'Gagal memuat ongkos kirim' };
       }
 
-      const result = await response.json();
+      const result = (await response.json().catch(() => null)) as { pricing?: unknown } | null;
+      if (!result) {
+        this.logger.error('Biteship Rates returned invalid non-JSON response');
+        throw new BadGatewayException('Layanan pengiriman mengembalikan respons tidak valid');
+      }
+      const pricingList = Array.isArray(result.pricing) ? (result.pricing as BiteshipPricing[]) : [];
       return {
-        data: (result.pricing ?? []).map(
-          ({ courier_code, courier_service_name, price, shipment_duration_range, shipment_duration_unit }: BiteshipPricing) => ({
-            id: `${courier_code}-${courier_service_name.replace(/\s+/g, '')}`,
-            code: courier_code,
-            name: `${courier_code.toUpperCase()} - ${courier_service_name}`,
-            cost: price,
-            estimation: `${shipment_duration_range} ${shipment_duration_unit}`,
-          }),
+        data: pricingList.map(
+          ({ courier_code, courier_service_name, price, shipment_duration_range, shipment_duration_unit }: BiteshipPricing) => {
+            const safeCode = String(courier_code || '');
+            const safeService = String(courier_service_name || '');
+            return {
+              id: `${safeCode}-${safeService.replace(/\s+/g, '')}`,
+              code: safeCode,
+              name: `${safeCode.toUpperCase()} - ${safeService}`,
+              cost: price,
+              estimation: `${shipment_duration_range} ${shipment_duration_unit}`,
+            };
+          },
         ),
       };
     } catch (err) {
-      if (err instanceof DOMException && err.name === 'AbortError') {
+      if (err instanceof BadGatewayException) throw err;
+      if (err instanceof DOMException && (err.name === 'AbortError' || err.name === 'TimeoutError')) {
         throw new BadGatewayException('Layanan pengiriman tidak merespons, coba lagi nanti');
       }
       throw new BadGatewayException('Gagal menghubungi layanan pengiriman');
@@ -75,16 +88,17 @@ export class ShippingService {
   }
 
   async searchAreas(search: string) {
-    if (!search || search.length < 3) return { data: [] };
+    const normalizedSearch = typeof search === 'string' ? search.trim() : '';
+    if (normalizedSearch.length < 3 || normalizedSearch.length > 100) return { data: [] };
 
-    const cacheKey = `area:${search.toLowerCase()}`;
+    const cacheKey = `area:${normalizedSearch.toLowerCase()}`;
     const cached = this.cache.get<{ data: unknown[] }>(cacheKey);
     if (cached) return cached;
 
     const biteshipApiKey = this.configService.getOrThrow<string>('BITESHIP_API_KEY');
     try {
       const response = await fetch(
-        `https://api.biteship.com/v1/maps/areas?countries=ID&input=${encodeURIComponent(search)}&type=single`,
+        `https://api.biteship.com/v1/maps/areas?countries=ID&input=${encodeURIComponent(normalizedSearch)}&type=single`,
         { method: 'GET', headers: { Authorization: biteshipApiKey }, signal: AbortSignal.timeout(10000) },
       );
       if (!response.ok) {
@@ -92,9 +106,14 @@ export class ShippingService {
         return { data: [], error: 'Gagal memuat wilayah' };
       }
 
-      const result = await response.json();
+      const result = (await response.json().catch(() => null)) as { areas?: unknown } | null;
+      if (!result) {
+        this.logger.error('Biteship Areas returned invalid non-JSON response');
+        throw new BadGatewayException('Layanan pengiriman mengembalikan respons tidak valid');
+      }
+      const areasList = Array.isArray(result.areas) ? (result.areas as BiteshipArea[]) : [];
       const mapped = {
-        data: (result.areas ?? []).map(
+        data: areasList.map(
           ({ id, name, administrative_division_level_1_name, administrative_division_level_2_name }: BiteshipArea) => ({
             id,
             name,
@@ -105,7 +124,8 @@ export class ShippingService {
       this.cache.set(cacheKey, mapped, 300000);
       return mapped;
     } catch (err) {
-      if (err instanceof DOMException && err.name === 'AbortError') {
+      if (err instanceof BadGatewayException) throw err;
+      if (err instanceof DOMException && (err.name === 'AbortError' || err.name === 'TimeoutError')) {
         throw new BadGatewayException('Layanan pengiriman tidak merespons, coba lagi nanti');
       }
       throw new BadGatewayException('Gagal menghubungi layanan pengiriman');

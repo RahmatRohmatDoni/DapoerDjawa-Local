@@ -1,6 +1,7 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { BadRequestException, ConflictException } from '@nestjs/common';
 
+import { OrdersController } from './orders.controller';
 import { OrdersService } from './orders.service';
 import { SupabaseService } from '../../config/supabase.config';
 import { ShippingService } from '../shipping/shipping.service';
@@ -370,6 +371,15 @@ describe('OrdersService', () => {
       const res = await p;
       expect(res.discount_amount).toBe(30000);
     });
+
+    it('rejects overly long promo code (>50 chars) and non-finite subtotal via controller', async () => {
+      const controller = new OrdersController(service);
+      await expect(controller.validatePromo('', '10000')).rejects.toThrow(BadRequestException);
+      await expect(controller.validatePromo('A'.repeat(51), '10000')).rejects.toThrow(BadRequestException);
+      await expect(controller.validatePromo('HEMAT', 'NaN')).rejects.toThrow(BadRequestException);
+      await expect(controller.validatePromo('HEMAT', 'Infinity')).rejects.toThrow(BadRequestException);
+      await expect(controller.validatePromo('HEMAT', '-5000')).rejects.toThrow(BadRequestException);
+    });
   });
 
   // =========================================================================
@@ -735,6 +745,18 @@ describe('OrdersService', () => {
       expect(result).toEqual({ cleaned: 1 });
       expect(rpcMock).toHaveBeenCalledWith('restore_stock', { p_variant_id: 'v1', p_qty: 3 });
       expect(restorePromoUsage).toHaveBeenCalledWith(expect.anything(), 'HEMAT20');
+    });
+
+    it('skips overlapping cleanup tick while previous run is still in progress', async () => {
+      const p1 = service.cleanupExpiredDraftOrders(30);
+      await tick();
+      // Second overlapping call while chain 0 of p1 is still pending
+      const res2 = await service.cleanupExpiredDraftOrders(30);
+      expect(res2).toEqual({ cleaned: 0 });
+      expect(chains).toHaveLength(1);
+
+      resolveChain(0, { data: [], error: null });
+      expect(await p1).toEqual({ cleaned: 0 });
     });
   });
 });

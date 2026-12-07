@@ -225,6 +225,59 @@ describe('PaymentService', () => {
       const retryBody = JSON.parse((global.fetch as jest.Mock).mock.calls[1][1].body);
       expect(retryBody.transaction_details.order_id).toMatch(/^order-123-/);
     });
+
+    it('should throw BadGatewayException on TimeoutError and non-JSON Midtrans responses', async () => {
+      mockOrderQuery({
+        id: orderId,
+        grand_total: 50000,
+        user_id: userId,
+        customer_name: 'X',
+        customer_phone: '08123',
+        status: 'pending',
+      });
+      (global.fetch as jest.Mock).mockRejectedValueOnce(new DOMException('timed out', 'TimeoutError'));
+      await expect(service.createSnapToken(orderId, userId)).rejects.toThrow(BadGatewayException);
+
+      mockOrderQuery({
+        id: orderId,
+        grand_total: 50000,
+        user_id: userId,
+        customer_name: 'X',
+        customer_phone: '08123',
+        status: 'pending',
+      });
+      (global.fetch as jest.Mock).mockResolvedValueOnce({
+        ok: false,
+        status: 502,
+        json: jest.fn().mockRejectedValue(new SyntaxError('Unexpected token <')),
+      });
+      await expect(service.createSnapToken(orderId, userId)).rejects.toThrow(BadGatewayException);
+    });
+
+    it('should pick only the first origin from comma-separated FRONTEND_URL for callbacks.finish', async () => {
+      (configService.get as jest.Mock).mockImplementation((key: string, defaultValue?: string) => {
+        if (key === 'MIDTRANS_IS_PRODUCTION') return 'false';
+        if (key === 'FRONTEND_URL') return 'https://www.dapoerdjawa.my.id/, https://staging.dapoerdjawa.my.id';
+        return defaultValue;
+      });
+      mockOrderQuery({
+        id: orderId,
+        grand_total: 50000,
+        user_id: userId,
+        customer_name: 'X',
+        customer_phone: '08123',
+        status: 'pending',
+      });
+      (global.fetch as jest.Mock).mockResolvedValue({
+        ok: true,
+        status: 200,
+        json: jest.fn().mockResolvedValue({ token: 'tok-1' }),
+      });
+
+      await service.createSnapToken(orderId, userId);
+      const body = JSON.parse((global.fetch as jest.Mock).mock.calls[0][1].body);
+      expect(body.callbacks.finish).toBe('https://www.dapoerdjawa.my.id/order-success?order_id=order-123');
+    });
   });
 
   // ───── handleWebhook ─────
@@ -548,6 +601,47 @@ describe('PaymentService', () => {
       expect(result.status).toBe('cancel_requested');
       expect(result.message).toContain('sudah diproses sebelumnya');
       expect(mockRpc).not.toHaveBeenCalled();
+    });
+
+    it('should reject non-finite or non-positive gross_amount with BadRequestException', async () => {
+      for (const badAmount of ['NaN', '0', '-5000', 'Infinity']) {
+        await expect(
+          service.handleWebhook(buildPayload({ gross_amount: badAmount })),
+        ).rejects.toThrow(BadRequestException);
+      }
+    });
+
+    it('should not strip malformed UUID suffix when looking up order_id', async () => {
+      const baseUuid = 'eb69196d-646f-4618-81b4-604502f247b0';
+      const malformedId = `${baseUuid}-bad-extra-suffix`;
+      const eqSpy = jest.fn().mockReturnValue({
+        single: jest.fn().mockResolvedValue({ data: null, error: { message: 'not found' } }),
+      });
+      mockFrom.mockReturnValue({
+        select: jest.fn().mockReturnValue({ eq: eqSpy }),
+      });
+
+      await expect(
+        service.handleWebhook(buildPayload({ order_id: malformedId })),
+      ).rejects.toThrow(NotFoundException);
+      expect(eqSpy).toHaveBeenCalledWith('id', malformedId);
+    });
+
+    it('should continue restoring remaining variants when one restore_stock RPC throws in webhook', async () => {
+      mockOrderFetchAndUpdate(
+        { id: 'order-123', grand_total: 150000, status: 'pending' },
+        { data: { id: 'order-123' }, error: null },
+        { data: [{ variant_id: null, qty: 1 }, { variant_id: 'v1', qty: 2 }, { variant_id: 'v2', qty: 3 }], error: null },
+      );
+      mockRpc
+        .mockRejectedValueOnce(new Error('transient error'))
+        .mockResolvedValueOnce({ error: null });
+
+      const result = await service.handleWebhook(buildPayload({ transaction_status: 'expire' }));
+      expect(result.status).toBe('cancelled');
+      expect(mockRpc).toHaveBeenCalledTimes(2);
+      expect(mockRpc).toHaveBeenCalledWith('restore_stock', { p_variant_id: 'v1', p_qty: 2 });
+      expect(mockRpc).toHaveBeenCalledWith('restore_stock', { p_variant_id: 'v2', p_qty: 3 });
     });
   });
 

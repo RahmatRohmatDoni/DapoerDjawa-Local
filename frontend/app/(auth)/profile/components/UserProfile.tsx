@@ -100,7 +100,7 @@ export default function UserProfile() {
   };
 
   const handleSaveEdit = async () => {
-    if (!userId || !editField) return;
+    if (!userId || !editField || isSaving) return;
     const trimmed = editValue.trim();
     if (editField === 'name' && !trimmed) {
       toast.add({ type: 'error', title: 'Nama tidak boleh kosong' });
@@ -136,6 +136,7 @@ export default function UserProfile() {
   };
 
   const handleChangePassword = async () => {
+    if (isSavingPassword) return;
     if (!newPassword.trim()) {
       toast.add({ type: 'error', title: 'Kata sandi baru tidak boleh kosong' });
       return;
@@ -241,10 +242,10 @@ export default function UserProfile() {
                 placeholder={field === 'phone' ? '08xxxxxxxxxx' : 'Masukkan nama'}
                 autoFocus
               />
-              <button onClick={handleSaveEdit} disabled={isSaving} className="rounded-lg bg-amber-600 p-1.5 text-white transition hover:bg-amber-700 disabled:opacity-50">
+              <button type="button" onClick={handleSaveEdit} disabled={isSaving} aria-label="Simpan perubahan" className="rounded-lg bg-amber-600 p-1.5 text-white transition hover:bg-amber-700 disabled:opacity-50">
                 {isSaving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Check className="h-4 w-4" />}
               </button>
-              <button onClick={handleCancelEdit} className="rounded-lg bg-gray-200 p-1.5 text-gray-600 transition hover:bg-gray-300">
+              <button type="button" onClick={handleCancelEdit} aria-label="Batal edit" className="rounded-lg bg-gray-200 p-1.5 text-gray-600 transition hover:bg-gray-300">
                 <X className="h-4 w-4" />
               </button>
             </div>
@@ -254,7 +255,7 @@ export default function UserProfile() {
                 {value || (field === 'phone' ? 'Belum diatur' : value)}
               </p>
               {field && (
-                <button onClick={() => handleStartEdit(field)} className="rounded-md p-1 text-gray-400 transition hover:bg-gray-100 hover:text-gray-600">
+                <button type="button" onClick={() => handleStartEdit(field)} aria-label={`Edit ${label}`} className="rounded-md p-1 text-gray-400 transition hover:bg-gray-100 hover:text-gray-600">
                   <Pencil className="h-3.5 w-3.5" />
                 </button>
               )}
@@ -308,7 +309,7 @@ export default function UserProfile() {
                 placeholder="Kata sandi baru (min. 8 karakter)"
                 className="w-full rounded-lg border border-gray-300 px-3 py-2.5 pr-10 text-sm focus:border-black focus:outline-none focus:ring-1 focus:ring-black"
               />
-              <button type="button" onClick={() => setShowNewPw(!showNewPw)} className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600">
+              <button type="button" onClick={() => setShowNewPw(!showNewPw)} aria-label={showNewPw ? 'Sembunyikan kata sandi baru' : 'Tampilkan kata sandi baru'} className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600">
                 {showNewPw ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
               </button>
             </div>
@@ -321,7 +322,7 @@ export default function UserProfile() {
                 onKeyDown={(e) => { if (e.key === 'Enter') handleChangePassword(); }}
                 className="w-full rounded-lg border border-gray-300 px-3 py-2.5 pr-10 text-sm focus:border-black focus:outline-none focus:ring-1 focus:ring-black"
               />
-              <button type="button" onClick={() => setShowConfirmPw(!showConfirmPw)} className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600">
+              <button type="button" onClick={() => setShowConfirmPw(!showConfirmPw)} aria-label={showConfirmPw ? 'Sembunyikan konfirmasi kata sandi' : 'Tampilkan konfirmasi kata sandi'} className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600">
                 {showConfirmPw ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
               </button>
             </div>

@@ -58,10 +58,11 @@ export default function HistoryClient() {
   });
 
   useEffect(() => {
+    let cancelled = false;
     let channel: ReturnType<typeof supabase.channel> | null = null;
     const setup = async () => {
       const { data: { user } } = await supabase.auth.getUser();
-      if (!user) return;
+      if (cancelled || !user) return;
       channel = supabase.channel(`realtime-orders-${user.id}`)
         .on('postgres_changes', {
           event: 'UPDATE',
@@ -73,7 +74,10 @@ export default function HistoryClient() {
         }).subscribe();
     };
     void setup();
-    return () => { if (channel) supabase.removeChannel(channel); };
+    return () => {
+      cancelled = true;
+      if (channel) void supabase.removeChannel(channel);
+    };
   }, [queryClient]);
 
   const tabCounts = useMemo(() => {
@@ -99,7 +103,7 @@ export default function HistoryClient() {
     <div>
       <Breadcrumbs items={[{ label: 'Keranjang', href: '/cart' }, { label: 'Riwayat Belanja' }]} />
       <div className="flex items-center gap-3 md:gap-4 mb-6 md:mb-8">
-        <Link href="/cart" className="p-2.5 bg-white rounded-full border border-gray-200 hover:bg-gray-100 transition shadow-sm shrink-0">
+        <Link href="/cart" aria-label="Kembali ke keranjang" className="p-2.5 bg-white rounded-full border border-gray-200 hover:bg-gray-100 transition shadow-sm shrink-0">
           <ArrowLeft className="w-4 h-4 md:w-5 md:h-5 text-gray-700" />
         </Link>
         <div>

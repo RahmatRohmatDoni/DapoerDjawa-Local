@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import Image from 'next/image';
 import Link from 'next/link';
 import { Clock, CreditCard, Download, ImageIcon, Loader2, MapPin, Truck, X } from 'lucide-react';
@@ -9,7 +9,7 @@ import type { jsPDF } from 'jspdf';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { useConfirm } from '@/components/ui/ConfirmDialog';
 import { supabase } from '@/lib/supabase';
-import { API_URL } from '@/lib/api';
+import { API_URL, fetchWithTimeout, safeJson } from '@/lib/api';
 import { getStatusLabel } from '@/lib/constants';
 import { toast } from '@/components/ui/toast';
 import type { Order, TrackingHistory } from './HistoryClient';
@@ -22,32 +22,61 @@ export default function OrderDetailModal({ order, open, onOpenChange, onOrderUpd
   const [trackingData, setTrackingData] = useState<TrackingHistory[] | null>(null);
   const [trackingError, setTrackingError] = useState<string | null>(null);
   const [isCancelling, setIsCancelling] = useState(false);
+  const trackControllerRef = useRef<AbortController | null>(null);
+
+  useEffect(() => {
+    return () => {
+      trackControllerRef.current?.abort();
+    };
+  }, []);
 
   const handleOpenChange = (isOpen: boolean) => {
-    if (!isOpen) { setTrackingData(null); setTrackingError(null); setIsTracking(false); }
+    if (!isOpen) {
+      trackControllerRef.current?.abort();
+      trackControllerRef.current = null;
+      setTrackingData(null);
+      setTrackingError(null);
+      setIsTracking(false);
+    }
     onOpenChange(isOpen);
   };
 
   const handleTrackPackage = async () => {
-    if (!order?.tracking_number) return;
-    setIsTracking(true); setTrackingError(null);
+    if (!order?.tracking_number || isTracking) return;
+    trackControllerRef.current?.abort();
+    const controller = new AbortController();
+    trackControllerRef.current = controller;
+    setIsTracking(true);
+    setTrackingError(null);
     try {
       const { data: { session } } = await supabase.auth.getSession();
-      const res = await fetch(`${API_URL}/biteship/tracking`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          ...(session?.access_token ? { Authorization: `Bearer ${session.access_token}` } : {})
+      const res = await fetchWithTimeout(
+        `${API_URL}/biteship/tracking`,
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            ...(session?.access_token ? { Authorization: `Bearer ${session.access_token}` } : {}),
+          },
+          body: JSON.stringify({ resi: order.tracking_number, courier: order.shipping_courier || 'jne' }),
+          signal: controller.signal,
         },
-        body: JSON.stringify({ resi: order.tracking_number, courier: order.shipping_courier || 'jne' }),
-      });
-      const result = await res.json();
-      if (!res.ok || !result.success) throw new Error(result.error || 'Gagal mengambil data pelacakan.');
-      setTrackingData(result.history || []);
+        15000,
+      );
+      const result = await safeJson<{ success?: boolean; history?: TrackingHistory[]; error?: string; message?: string }>(res);
+      if (!res.ok || !result.success) throw new Error(result.error || result.message || 'Gagal mengambil data pelacakan.');
+      if (!controller.signal.aborted) setTrackingData(result.history || []);
     } catch (error: unknown) {
-      setTrackingError(error instanceof Error ? error.message : 'Terjadi kesalahan saat melacak paket.');
+      if (controller.signal.aborted && (error as { name?: string })?.name !== 'TimeoutError') return;
+      const message =
+        (error as { name?: string })?.name === 'TimeoutError'
+          ? 'Permintaan pelacakan melebihi batas waktu. Silakan coba lagi.'
+          : error instanceof Error
+            ? error.message
+            : 'Terjadi kesalahan saat melacak paket.';
+      setTrackingError(message);
     } finally {
-      setIsTracking(false);
+      if (!controller.signal.aborted) setIsTracking(false);
     }
   };
 
@@ -59,7 +88,7 @@ export default function OrderDetailModal({ order, open, onOpenChange, onOrderUpd
   const isCancellable = ['draft', 'pending', 'paid'].includes(normalizedStatus);
 
   const handleCancelOrder = async () => {
-    if (!order) return;
+    if (!order || isCancelling) return;
     const isPaid = normalizedStatus === 'paid';
     const confirmed = await confirm({
       title: isPaid ? 'Ajukan Pembatalan Pesanan?' : 'Batalkan Pesanan?',
@@ -74,20 +103,30 @@ export default function OrderDetailModal({ order, open, onOpenChange, onOrderUpd
     setIsCancelling(true);
     try {
       const { data: { session: cancelSession } } = await supabase.auth.getSession();
-      const res = await fetch(`${API_URL}/orders/${order.id}/cancel`, {
-        method: 'PATCH',
-        headers: {
-          'Content-Type': 'application/json',
-          ...(cancelSession?.access_token ? { Authorization: `Bearer ${cancelSession.access_token}` } : {}),
+      const res = await fetchWithTimeout(
+        `${API_URL}/orders/${order.id}/cancel`,
+        {
+          method: 'PATCH',
+          headers: {
+            'Content-Type': 'application/json',
+            ...(cancelSession?.access_token ? { Authorization: `Bearer ${cancelSession.access_token}` } : {}),
+          },
         },
-      });
-      const result = await res.json();
+        15000,
+      );
+      const result = await safeJson<{ error?: string; message?: string }>(res);
       if (!res.ok) throw new Error(result.error || result.message || 'Gagal membatalkan pesanan');
       toast.add({ type: 'success', title: result.message || 'Pesanan dibatalkan' });
       onOrderUpdated?.();
       handleOpenChange(false);
     } catch (error: unknown) {
-      toast.add({ type: 'error', title: error instanceof Error ? error.message : 'Gagal membatalkan pesanan' });
+      const message =
+        (error as { name?: string })?.name === 'TimeoutError'
+          ? 'Permintaan melebihi batas waktu. Silakan coba lagi.'
+          : error instanceof Error
+            ? error.message
+            : 'Gagal membatalkan pesanan';
+      toast.add({ type: 'error', title: message });
     } finally {
       setIsCancelling(false);
     }
@@ -225,7 +264,7 @@ export default function OrderDetailModal({ order, open, onOpenChange, onOrderUpd
                   <p className="font-bold text-sm md:text-base text-blue-900 uppercase">Kurir: {order.shipping_courier || '-'}</p>
                   <p className="text-xs md:text-sm font-mono text-blue-700 mt-1">Resi: {order.tracking_number}</p>
                 </div>
-                <button onClick={handleTrackPackage} disabled={isTracking} className="bg-blue-600 hover:bg-blue-700 disabled:bg-blue-400 text-white w-full md:w-auto px-4 py-2.5 rounded-xl font-bold text-xs md:text-sm transition shadow-sm flex items-center justify-center gap-2">
+                <button type="button" onClick={handleTrackPackage} disabled={isTracking} className="bg-blue-600 hover:bg-blue-700 disabled:bg-blue-400 text-white w-full md:w-auto px-4 py-2.5 rounded-xl font-bold text-xs md:text-sm transition shadow-sm flex items-center justify-center gap-2">
                   {isTracking ? <Loader2 className="w-4 h-4 animate-spin" /> : <MapPin className="w-4 h-4" />} {isTracking ? 'Melacak...' : 'Lacak Paket'}
                 </button>
               </div>

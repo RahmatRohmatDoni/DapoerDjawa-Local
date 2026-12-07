@@ -70,12 +70,14 @@ export default function OrdersTab() {
   const [debouncedSearch, setDebouncedSearch] = useState('');
 
   useEffect(() => {
+    const trimmed = searchInput.trim();
+    if (trimmed === debouncedSearch) return;
     const timer = setTimeout(() => {
-      setDebouncedSearch(searchInput.trim());
+      setDebouncedSearch(trimmed);
       setCurrentPage(1);
     }, 350);
     return () => clearTimeout(timer);
-  }, [searchInput]);
+  }, [searchInput, debouncedSearch]);
 
   const {
     data: ordersResult,
@@ -86,7 +88,7 @@ export default function OrdersTab() {
     refetch,
   } = useQuery<OrdersResponse>({
     queryKey: ['admin-orders', currentPage, statusFilter, debouncedSearch],
-    queryFn: async () => {
+    queryFn: async ({ signal }) => {
       const { data: { session } } = await supabase.auth.getSession();
       const params = new URLSearchParams({
         page: String(currentPage),
@@ -97,12 +99,13 @@ export default function OrdersTab() {
 
       const res = await fetch(`${API_URL}/admin/orders?${params.toString()}`, {
         headers: { ...(session?.access_token ? { Authorization: `Bearer ${session.access_token}` } : {}) },
+        signal,
       });
+      const body = await res.json().catch(() => ({}));
       if (!res.ok) {
-        const errBody = await res.json().catch(() => ({}));
-        throw new Error(errBody.error || errBody.message || 'Gagal memuat pesanan');
+        throw new Error(body.error || body.message || 'Gagal memuat pesanan');
       }
-      return res.json();
+      return body as OrdersResponse;
     },
     placeholderData: keepPreviousData,
     staleTime: 30 * 1000,
@@ -146,6 +149,7 @@ export default function OrdersTab() {
   };
 
   const handleRequestPickup = async (orderId: string) => {
+    if (isProcessingPickup || isCancelling) return;
     setIsProcessingPickup(true);
     const loadingToast = toast.add({ type: 'loading', title: 'Meminta pickup ke Biteship...' });
     try {
@@ -154,9 +158,10 @@ export default function OrdersTab() {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', ...(pickupSession?.access_token ? { Authorization: `Bearer ${pickupSession.access_token}` } : {}) },
         body: JSON.stringify({ orderId }),
+        signal: AbortSignal.timeout(25000),
       });
-      const result = await res.json();
-      if (!res.ok) throw new Error(result.error || 'Gagal membuat pengiriman');
+      const result = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(result.error || result.message || 'Gagal membuat pengiriman');
       const newTrackingNumber = result.tracking_number || result.resi;
       toast.close(loadingToast);
       toast.add({ type: 'success', title: `Pickup berhasil! Resi: ${newTrackingNumber}` });
@@ -177,7 +182,12 @@ export default function OrdersTab() {
   };
 
   const handleTrackPackage = async (trackingNumber: string) => {
-    if (!activeOrder) return;
+    if (!activeOrder || isTracking) return;
+    const courier = activeOrder.shipping_courier?.trim();
+    if (!courier) {
+      toast.add({ type: 'error', title: 'Data kurir tidak tersedia untuk pesanan ini.' });
+      return;
+    }
     setIsTracking(true);
     try {
       const { data: { session: trackSession } } = await supabase.auth.getSession();
@@ -186,11 +196,12 @@ export default function OrdersTab() {
         headers: { 'Content-Type': 'application/json', ...(trackSession?.access_token ? { Authorization: `Bearer ${trackSession.access_token}` } : {}) },
         body: JSON.stringify({
           resi: trackingNumber,
-          courier: activeOrder.shipping_courier || 'jne',
+          courier,
         }),
+        signal: AbortSignal.timeout(20000),
       });
-      const result = await res.json();
-      if (!res.ok || !result.success) throw new Error(result.error || 'Gagal melacak paket');
+      const result = await res.json().catch(() => ({}));
+      if (!res.ok || !result.success) throw new Error(result.error || result.message || 'Gagal melacak paket');
       const history = result.history || [];
       setTrackingData(history);
       const isDelivered = history.some((item: TrackingHistory) =>
@@ -202,6 +213,7 @@ export default function OrdersTab() {
           method: 'PATCH',
           headers: { 'Content-Type': 'application/json', ...(statusSession?.access_token ? { Authorization: `Bearer ${statusSession.access_token}` } : {}) },
           body: JSON.stringify({ status: 'delivered' }),
+          signal: AbortSignal.timeout(15000),
         });
         if (statusRes.ok) {
           toast.add({ type: 'success', title: 'Yeay! Paket ini terdeteksi sudah sampai (Delivered).' });
@@ -227,6 +239,7 @@ export default function OrdersTab() {
   };
 
   const handleMarkDelivered = async (orderId: string) => {
+    if (isMarkingDelivered) return;
     const confirmed = await confirm({
       title: 'Tandai Pesanan Selesai?',
       description: 'Pastikan paket sudah benar-benar diterima oleh pembeli.',
@@ -241,8 +254,9 @@ export default function OrdersTab() {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json', ...(statusSession?.access_token ? { Authorization: `Bearer ${statusSession.access_token}` } : {}) },
         body: JSON.stringify({ status: 'delivered' }),
+        signal: AbortSignal.timeout(15000),
       });
-      const result = await res.json();
+      const result = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(result.error || result.message || 'Gagal mengubah status pesanan');
       toast.add({ type: 'success', title: 'Pesanan berhasil ditandai Selesai (Delivered)' });
       if (selectedOrder) {
@@ -261,6 +275,7 @@ export default function OrdersTab() {
     order.invoice_number || `#${order.id.slice(0, 8).toUpperCase()}`;
 
   const handleRejectCancel = async (orderId: string) => {
+    if (isRejectingCancel || isCancelling) return;
     const confirmed = await confirm({
       title: 'Tolak Permintaan Pembatalan?',
       description: 'Pesanan akan dikembalikan ke status Dibayar dan dapat diproses untuk pengiriman.',
@@ -275,8 +290,9 @@ export default function OrdersTab() {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json', ...(rejectSession?.access_token ? { Authorization: `Bearer ${rejectSession.access_token}` } : {}) },
         body: JSON.stringify({ status: 'paid' }),
+        signal: AbortSignal.timeout(15000),
       });
-      const result = await res.json();
+      const result = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(result.error || result.message || 'Gagal menolak permintaan pembatalan');
       toast.add({ type: 'success', title: 'Permintaan pembatalan ditolak. Pesanan kembali berstatus Dibayar.' });
       if (selectedOrder) {
@@ -292,6 +308,7 @@ export default function OrdersTab() {
   };
 
   const handleCancelOrder = async (orderId: string) => {
+    if (isCancelling || isRejectingCancel || isProcessingPickup) return;
     const isRequest = activeOrder?.status?.toLowerCase() === 'cancel_requested';
     const confirmed = await confirm({
       title: isRequest ? 'Setujui Pembatalan Pesanan?' : 'Batalkan Pesanan?',
@@ -309,8 +326,9 @@ export default function OrdersTab() {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json', ...(cancelSession?.access_token ? { Authorization: `Bearer ${cancelSession.access_token}` } : {}) },
         body: JSON.stringify({ status: 'cancelled' }),
+        signal: AbortSignal.timeout(15000),
       });
-      const result = await res.json();
+      const result = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(result.error || result.message || 'Gagal membatalkan pesanan');
       toast.add({ type: 'success', title: 'Pesanan berhasil dibatalkan' });
       if (selectedOrder) {
@@ -536,6 +554,8 @@ export default function OrdersTab() {
           </p>
           <div className="flex items-center gap-1 sm:gap-2">
             <button
+              type="button"
+              aria-label="Halaman sebelumnya"
               onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
               disabled={currentPage === 1}
               className="flex items-center gap-1 rounded-lg border px-2 sm:px-3 py-1.5 text-xs sm:text-sm font-medium text-gray-700 transition-colors hover:bg-gray-50 disabled:cursor-not-allowed disabled:opacity-40"
@@ -556,6 +576,7 @@ export default function OrdersTab() {
                   ) : (
                     <button
                       key={page}
+                      type="button"
                       onClick={() => setCurrentPage(page)}
                       className={`h-8 w-8 rounded-lg text-xs sm:text-sm font-medium transition-colors ${
                         currentPage === page
@@ -569,6 +590,8 @@ export default function OrdersTab() {
                 )}
             </div>
             <button
+              type="button"
+              aria-label="Halaman selanjutnya"
               onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
               disabled={currentPage === totalPages}
               className="flex items-center gap-1 rounded-lg border px-2 sm:px-3 py-1.5 text-xs sm:text-sm font-medium text-gray-700 transition-colors hover:bg-gray-50 disabled:cursor-not-allowed disabled:opacity-40"
@@ -592,9 +615,19 @@ export default function OrdersTab() {
                   {activeOrder.invoice_number ? `Invoice: ${activeOrder.invoice_number}` : `ID: ${activeOrder.id.slice(0, 8).toUpperCase()}...`}
                 </p>
               </div>
-              <Badge className={`${getStatusColor(activeOrder.status)} text-white px-3 py-1 text-sm`}>
-                {getStatusLabel(activeOrder.status)}
-              </Badge>
+              <div className="flex items-center gap-2 shrink-0">
+                <Badge className={`${getStatusColor(activeOrder.status)} text-white px-3 py-1 text-sm`}>
+                  {getStatusLabel(activeOrder.status)}
+                </Badge>
+                <button
+                  type="button"
+                  onClick={closeModal}
+                  aria-label="Tutup detail pesanan"
+                  className="rounded-lg p-1.5 text-gray-400 hover:bg-gray-200 hover:text-gray-600 transition-colors"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
             </div>
 
             <div className="p-4 sm:p-6 overflow-y-auto space-y-4 sm:space-y-6">
@@ -628,16 +661,18 @@ export default function OrdersTab() {
                 <div className="flex flex-wrap gap-2">
                 {isOrderPaid(activeOrder.status) && (
                   <Button
+                    type="button"
                     onClick={() => handleRequestPickup(activeOrder.id)}
-                    disabled={isProcessingPickup}
+                    disabled={isProcessingPickup || isCancelling}
                     className="bg-blue-600 hover:bg-blue-700 text-white gap-2"
                   >
                     {isProcessingPickup ? <Loader2 className="w-4 h-4 animate-spin" /> : <Truck className="w-4 h-4" />}
                     Atur Pengiriman
                   </Button>
                 )}
-                {activeOrder.tracking_number && (
+                {activeOrder.tracking_number && activeOrder.shipping_courier?.trim() && (
                   <Button
+                    type="button"
                     onClick={() => handleTrackPackage(activeOrder.tracking_number!)}
                     disabled={isTracking}
                     variant="outline"
@@ -649,6 +684,7 @@ export default function OrdersTab() {
                 )}
                 {activeOrder.status?.toLowerCase() === 'shipped' && (
                   <Button
+                    type="button"
                     onClick={() => handleMarkDelivered(activeOrder.id)}
                     disabled={isMarkingDelivered}
                     variant="outline"
@@ -660,6 +696,7 @@ export default function OrdersTab() {
                 )}
                 {activeOrder.status?.toLowerCase() === 'cancel_requested' && (
                   <Button
+                    type="button"
                     onClick={() => handleRejectCancel(activeOrder.id)}
                     disabled={isRejectingCancel || isCancelling}
                     variant="outline"
@@ -671,8 +708,9 @@ export default function OrdersTab() {
                 )}
                 {isOrderCancellable(activeOrder.status) && (
                   <Button
+                    type="button"
                     onClick={() => handleCancelOrder(activeOrder.id)}
-                    disabled={isCancelling || isRejectingCancel}
+                    disabled={isCancelling || isRejectingCancel || isProcessingPickup}
                     variant="outline"
                     className="border-red-200 text-red-600 hover:bg-red-50 gap-2 font-semibold"
                   >

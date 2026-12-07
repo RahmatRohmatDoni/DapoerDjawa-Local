@@ -106,6 +106,7 @@ export default function ProductsTab() {
 
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [isDeleting, setIsDeleting] = useState(false);
   const [editingProduct, setEditingProduct] = useState<ProductVariant | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<ProductVariant | null>(null);
 
@@ -316,7 +317,8 @@ export default function ProductsTab() {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!formName || !formSize || !formPrice || !formStock || !formWeight || !formTinggi || !formDiameter) {
+    if (isSubmitting) return;
+    if (!formName.trim() || !formSize.trim() || !formPrice || !formStock || !formWeight || !formTinggi || !formDiameter) {
       toast.add({ type: 'error', title: 'Mohon lengkapi semua data teks produk!' });
       return;
     }
@@ -325,11 +327,11 @@ export default function ProductsTab() {
     const weight = Number(formWeight);
     const tinggi = Number(formTinggi);
     const diameter = Number(formDiameter);
-    if (!Number.isFinite(price) || price <= 0) { toast.add({ type: 'error', title: 'Harga produk tidak valid.' }); return; }
-    if (!Number.isInteger(stock) || stock < 0) { toast.add({ type: 'error', title: 'Stok produk tidak valid.' }); return; }
-    if (!Number.isInteger(weight) || weight <= 0) { toast.add({ type: 'error', title: 'Berat kemasan tidak valid (harus lebih dari 0 gram).' }); return; }
-    if (!Number.isFinite(tinggi) || tinggi <= 0) { toast.add({ type: 'error', title: 'Tinggi kemasan tidak valid.' }); return; }
-    if (!Number.isFinite(diameter) || diameter <= 0) { toast.add({ type: 'error', title: 'Lebar/diameter kemasan tidak valid.' }); return; }
+    if (!Number.isInteger(price) || price < 1) { toast.add({ type: 'error', title: 'Harga produk harus bilangan bulat minimal Rp 1.' }); return; }
+    if (!Number.isInteger(stock) || stock < 0) { toast.add({ type: 'error', title: 'Stok produk harus bilangan bulat minimal 0.' }); return; }
+    if (!Number.isInteger(weight) || weight < 1) { toast.add({ type: 'error', title: 'Berat kemasan harus bilangan bulat minimal 1 gram.' }); return; }
+    if (!Number.isFinite(tinggi) || tinggi < 0.1) { toast.add({ type: 'error', title: 'Tinggi kemasan minimal 0.1 cm.' }); return; }
+    if (!Number.isFinite(diameter) || diameter < 0.1) { toast.add({ type: 'error', title: 'Lebar/diameter kemasan minimal 0.1 cm.' }); return; }
     setIsSubmitting(true);
     const newlyUploadedPaths: string[] = [];
     try {
@@ -379,6 +381,7 @@ export default function ProductsTab() {
             foto_2: finalImageUrl2,
             foto_3: finalImageUrl3,
           }),
+          signal: AbortSignal.timeout(20000),
         });
         const body = await res.json().catch(() => ({}));
         if (!res.ok) {
@@ -412,6 +415,7 @@ export default function ProductsTab() {
             foto_2: finalImageUrl2,
             foto_3: finalImageUrl3,
           }),
+          signal: AbortSignal.timeout(20000),
         });
         const body = await res.json().catch(() => ({}));
         if (!res.ok) {
@@ -437,6 +441,8 @@ export default function ProductsTab() {
   };
 
   const executeDelete = async (product: ProductVariant): Promise<void> => {
+    if (isDeleting) return;
+    setIsDeleting(true);
     const loadingToast = toast.add({ type: 'loading', title: 'Menghapus produk...' });
     try {
       const { data: { session } } = await supabase.auth.getSession();
@@ -449,6 +455,7 @@ export default function ProductsTab() {
         headers: {
           Authorization: `Bearer ${session.access_token}`,
         },
+        signal: AbortSignal.timeout(20000),
       });
       const body = await res.json().catch(() => ({}));
       if (!res.ok) {
@@ -465,6 +472,8 @@ export default function ProductsTab() {
     } catch (error: unknown) {
       toast.close(loadingToast);
       toast.add({ type: 'error', title: getErrorMessage(error) });
+    } finally {
+      setIsDeleting(false);
     }
   };
 
@@ -477,9 +486,6 @@ export default function ProductsTab() {
     if (!normalizedSearchTerm) return true;
     return product.name.toLowerCase().includes(normalizedSearchTerm) || product.size.toLowerCase().includes(normalizedSearchTerm);
   });
-
-  // eslint-disable-next-line react-hooks/set-state-in-effect -- resetting pagination on search term change
-  useEffect(() => { setCurrentPage(1); }, [searchTerm]);
 
   const totalPages = Math.max(1, Math.ceil(filteredProducts.length / ITEMS_PER_PAGE));
   const paginatedProducts = filteredProducts.slice(
@@ -502,7 +508,14 @@ export default function ProductsTab() {
 
       <div className="flex items-center gap-3 rounded-xl border bg-white p-4 shadow-sm">
         <Search className="h-5 w-5 shrink-0 text-gray-400" aria-hidden="true" />
-        <input type="text" placeholder="Cari nama produk atau ukuran..." className="w-full border-none bg-transparent text-sm text-gray-800 outline-none focus:ring-0" value={searchTerm} onChange={(event) => setSearchTerm(event.target.value)} aria-label="Cari produk" />
+        <input
+          type="text"
+          placeholder="Cari nama produk atau ukuran..."
+          className="w-full border-none bg-transparent text-sm text-gray-800 outline-none focus:ring-0"
+          value={searchTerm}
+          onChange={(event) => { setSearchTerm(event.target.value); setCurrentPage(1); }}
+          aria-label="Cari produk"
+        />
       </div>
 
       <div className="overflow-hidden rounded-none sm:rounded-xl border bg-white shadow-sm -mx-3 sm:mx-0">
@@ -566,10 +579,10 @@ export default function ProductsTab() {
                     </td>
                     <td className="px-6 py-4 text-right">
                       <div className="flex justify-end gap-2">
-                        <button type="button" onClick={() => handleEditClick(product)} className="rounded-lg p-2 text-gray-400 transition-colors hover:bg-amber-50 hover:text-amber-600" title={`Edit ${product.name}`}>
+                        <button type="button" onClick={() => handleEditClick(product)} disabled={isDeleting} className="rounded-lg p-2 text-gray-400 transition-colors hover:bg-amber-50 hover:text-amber-600 disabled:opacity-40" title={`Edit ${product.name}`} aria-label={`Edit ${product.name}`}>
                           <Edit className="h-4 w-4" />
                         </button>
-                        <button type="button" onClick={() => handleDeleteClick(product)} className="rounded-lg p-2 text-gray-400 transition-colors hover:bg-red-50 hover:text-red-600" title={`Hapus ${product.name}`}>
+                        <button type="button" onClick={() => handleDeleteClick(product)} disabled={isDeleting} className="rounded-lg p-2 text-gray-400 transition-colors hover:bg-red-50 hover:text-red-600 disabled:opacity-40" title={`Hapus ${product.name}`} aria-label={`Hapus ${product.name}`}>
                           <Trash2 className="h-4 w-4" />
                         </button>
                       </div>
@@ -594,7 +607,7 @@ export default function ProductsTab() {
             Menampilkan {((currentPage - 1) * ITEMS_PER_PAGE) + 1}–{Math.min(currentPage * ITEMS_PER_PAGE, filteredProducts.length)} dari {filteredProducts.length} produk
           </p>
           <div className="flex items-center gap-1 sm:gap-2">
-            <button onClick={() => setCurrentPage((p) => Math.max(1, p - 1))} disabled={currentPage === 1} className="flex items-center gap-1 rounded-lg border px-2 sm:px-3 py-1.5 text-xs sm:text-sm font-medium text-gray-700 transition-colors hover:bg-gray-50 disabled:cursor-not-allowed disabled:opacity-40">
+            <button type="button" aria-label="Halaman sebelumnya" onClick={() => setCurrentPage((p) => Math.max(1, p - 1))} disabled={currentPage === 1} className="flex items-center gap-1 rounded-lg border px-2 sm:px-3 py-1.5 text-xs sm:text-sm font-medium text-gray-700 transition-colors hover:bg-gray-50 disabled:cursor-not-allowed disabled:opacity-40">
               <ChevronLeft className="h-4 w-4" /> <span className="hidden sm:inline">Sebelumnya</span>
             </button>
             <div className="flex items-center gap-1">
@@ -609,11 +622,11 @@ export default function ProductsTab() {
                   typeof page === 'string' ? (
                     <span key={`dots-${idx}`} className="px-1 sm:px-2 text-gray-400">…</span>
                   ) : (
-                    <button key={page} onClick={() => setCurrentPage(page)} className={`h-8 w-8 rounded-lg text-xs sm:text-sm font-medium transition-colors ${currentPage === page ? 'bg-amber-600 text-white' : 'text-gray-600 hover:bg-gray-100'}`}>{page}</button>
+                    <button type="button" key={page} onClick={() => setCurrentPage(page)} className={`h-8 w-8 rounded-lg text-xs sm:text-sm font-medium transition-colors ${currentPage === page ? 'bg-amber-600 text-white' : 'text-gray-600 hover:bg-gray-100'}`}>{page}</button>
                   )
                 )}
             </div>
-            <button onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))} disabled={currentPage === totalPages} className="flex items-center gap-1 rounded-lg border px-2 sm:px-3 py-1.5 text-xs sm:text-sm font-medium text-gray-700 transition-colors hover:bg-gray-50 disabled:cursor-not-allowed disabled:opacity-40">
+            <button type="button" aria-label="Halaman selanjutnya" onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))} disabled={currentPage === totalPages} className="flex items-center gap-1 rounded-lg border px-2 sm:px-3 py-1.5 text-xs sm:text-sm font-medium text-gray-700 transition-colors hover:bg-gray-50 disabled:cursor-not-allowed disabled:opacity-40">
               <span className="hidden sm:inline">Selanjutnya</span> <ChevronRight className="h-4 w-4" />
             </button>
           </div>
@@ -627,7 +640,7 @@ export default function ProductsTab() {
               <h3 className="text-lg font-bold text-gray-800">
                 {editingProduct ? 'Edit Produk' : 'Tambah Produk Baru'}
               </h3>
-              <button type="button" onClick={closeModal} disabled={isSubmitting} className="rounded-lg p-1 text-gray-400 transition-colors hover:bg-gray-100 hover:text-gray-600 disabled:cursor-not-allowed disabled:opacity-50">
+              <button type="button" onClick={closeModal} disabled={isSubmitting} aria-label="Tutup modal produk" className="rounded-lg p-1 text-gray-400 transition-colors hover:bg-gray-100 hover:text-gray-600 disabled:cursor-not-allowed disabled:opacity-50">
                 <X className="h-6 w-6" />
               </button>
             </div>
@@ -712,15 +725,15 @@ export default function ProductsTab() {
               <div className="grid grid-cols-1 gap-6 md:grid-cols-2">
                 <div className="space-y-2">
                   <label className="block text-sm font-medium text-gray-700">Nama Produk</label>
-                  <input required type="text" value={formName} onChange={(e) => setFormName(e.target.value)} className="w-full rounded-lg border px-4 py-2 outline-none focus:ring-2 focus:ring-amber-500" placeholder="Cth: Kue Semprit" />
+                  <input required type="text" maxLength={150} value={formName} onChange={(e) => setFormName(e.target.value)} className="w-full rounded-lg border px-4 py-2 outline-none focus:ring-2 focus:ring-amber-500" placeholder="Cth: Kue Semprit" />
                 </div>
                 <div className="space-y-2">
                   <label className="block text-sm font-medium text-gray-700">Ukuran / Varian</label>
-                  <input required type="text" value={formSize} onChange={(e) => setFormSize(e.target.value)} className="w-full rounded-lg border px-4 py-2 outline-none focus:ring-2 focus:ring-amber-500" placeholder="Cth: Toples 500gr" />
+                  <input required type="text" maxLength={50} value={formSize} onChange={(e) => setFormSize(e.target.value)} className="w-full rounded-lg border px-4 py-2 outline-none focus:ring-2 focus:ring-amber-500" placeholder="Cth: Toples 500gr" />
                 </div>
                 <div className="space-y-1">
                   <label className="block text-sm font-medium text-gray-700">Harga (Rp)</label>
-                  <input required type="number" min="1" value={formPrice} onChange={(e) => setFormPrice(e.target.value)} className="w-full rounded-lg border px-4 py-2 outline-none focus:ring-2 focus:ring-amber-500" placeholder="Cth: 45000" />
+                  <input required type="number" min="1" step="1" value={formPrice} onChange={(e) => setFormPrice(e.target.value)} className="w-full rounded-lg border px-4 py-2 outline-none focus:ring-2 focus:ring-amber-500" placeholder="Cth: 45000" />
                 </div>
                 <div className="space-y-1">
                   <label className="block text-sm font-medium text-gray-700">Stok Saat Ini</label>
@@ -731,23 +744,23 @@ export default function ProductsTab() {
                 </div>
                 <div className="space-y-1">
                   <label className="block text-sm font-medium text-gray-700">Berat Total Kemasan (gram)</label>
-                  <input required type="number" min="1" value={formWeight} onChange={(e) => setFormWeight(e.target.value)} className="w-full rounded-lg border px-4 py-2 outline-none focus:ring-2 focus:ring-amber-500" placeholder="Cth: 340 atau 550" />
+                  <input required type="number" min="1" step="1" value={formWeight} onChange={(e) => setFormWeight(e.target.value)} className="w-full rounded-lg border px-4 py-2 outline-none focus:ring-2 focus:ring-amber-500" placeholder="Cth: 340 atau 550" />
                   <p className="text-[11px] text-gray-500 leading-tight">*Berat produk + toples plastik. 300gr→340gr, 500gr→550gr. Packaging luar (kardus, bubble wrap) dihitung otomatis.</p>
                 </div>
                 <div className="space-y-1">
                   <label className="block text-sm font-medium text-gray-700">Lebar / Diameter Kemasan (cm)</label>
-                  <input required type="number" min="1" step="0.1" value={formDiameter} onChange={(e) => setFormDiameter(e.target.value)} className="w-full rounded-lg border px-4 py-2 outline-none focus:ring-2 focus:ring-amber-500" placeholder="Cth: 14" />
+                  <input required type="number" min="0.1" step="0.1" value={formDiameter} onChange={(e) => setFormDiameter(e.target.value)} className="w-full rounded-lg border px-4 py-2 outline-none focus:ring-2 focus:ring-amber-500" placeholder="Cth: 14" />
                   <p className="text-[11px] text-gray-500 leading-tight">*Produk satuan: diameter toples. Bundle/paket: lebar kardus pengiriman.</p>
                 </div>
                 <div className="space-y-1">
                   <label className="block text-sm font-medium text-gray-700">Tinggi Kemasan (cm)</label>
-                  <input required type="number" min="1" step="0.1" value={formTinggi} onChange={(e) => setFormTinggi(e.target.value)} className="w-full rounded-lg border px-4 py-2 outline-none focus:ring-2 focus:ring-amber-500" placeholder="Cth: 6" />
+                  <input required type="number" min="0.1" step="0.1" value={formTinggi} onChange={(e) => setFormTinggi(e.target.value)} className="w-full rounded-lg border px-4 py-2 outline-none focus:ring-2 focus:ring-amber-500" placeholder="Cth: 6" />
                   <p className="text-[11px] text-gray-500 leading-tight">*Produk satuan: tinggi toples. Bundle/paket: tinggi kardus pengiriman.</p>
                 </div>
               </div>
               <div className="space-y-2 pt-2">
                 <label className="block text-sm font-medium text-gray-700">Deskripsi Singkat</label>
-                <textarea required value={formDesc} onChange={(e) => setFormDesc(e.target.value)} className="min-h-25 w-full rounded-lg border px-4 py-2 outline-none focus:ring-2 focus:ring-amber-500" placeholder="Deskripsikan kelezatan kue ini..." />
+                <textarea required maxLength={1000} value={formDesc} onChange={(e) => setFormDesc(e.target.value)} className="min-h-25 w-full rounded-lg border px-4 py-2 outline-none focus:ring-2 focus:ring-amber-500" placeholder="Deskripsikan kelezatan kue ini..." />
               </div>
               <div className="flex justify-end gap-3 border-t pt-4">
                 <button type="button" onClick={closeModal} disabled={isSubmitting} className="rounded-lg px-4 py-2 font-medium text-gray-600 transition-colors hover:bg-gray-100 disabled:cursor-not-allowed disabled:opacity-50">Batal</button>
@@ -772,10 +785,11 @@ export default function ProductsTab() {
           <AlertDialogFooter>
             <AlertDialogCancel className="rounded-xl">Batal</AlertDialogCancel>
             <AlertDialogAction
-              onClick={() => { if (deleteTarget) { void executeDelete(deleteTarget); setDeleteTarget(null); } }}
-              className="rounded-xl bg-red-600 hover:bg-red-700 focus:ring-red-600"
+              disabled={isDeleting}
+              onClick={() => { if (deleteTarget && !isDeleting) { void executeDelete(deleteTarget); setDeleteTarget(null); } }}
+              className="rounded-xl bg-red-600 hover:bg-red-700 focus:ring-red-600 disabled:opacity-60"
             >
-              Hapus
+              {isDeleting ? 'Menghapus...' : 'Hapus'}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>

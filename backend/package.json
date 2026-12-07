@@ -6,10 +6,10 @@
     "build": "tsc -p tsconfig.build.json",
     "postinstall": "npm run build",
     "start": "node dist/main",
-    "start:dev": "tsc -p tsconfig.build.json && node --watch dist/main",
-    "start:debug": "tsc -p tsconfig.build.json && node --inspect --watch dist/main",
+    "start:dev": "nest start --watch",
+    "start:debug": "nest start --debug --watch",
     "start:prod": "node dist/main",
-    "lint": "eslint \"{src,test}/**/*.ts\"",
+    "lint": "tsc -p tsconfig.build.json --noEmit",
     "test": "jest",
     "test:watch": "jest --watch",
     "test:cov": "jest --coverage"

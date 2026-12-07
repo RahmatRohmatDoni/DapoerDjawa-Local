@@ -51,6 +51,17 @@ describe('HttpExceptionFilter', () => {
     expect(mockJson).toHaveBeenCalledWith({ error: 'Format request body tidak valid' });
   });
 
+  it('returns 413 for PayloadTooLargeError (body limit exceeded)', () => {
+    const err = new Error('request entity too large');
+    (err as any).status = 413;
+    (err as any).type = 'entity.too.large';
+
+    filter.catch(err, host);
+
+    expect(mockStatus).toHaveBeenCalledWith(413);
+    expect(mockJson).toHaveBeenCalledWith({ error: 'Ukuran request body terlalu besar' });
+  });
+
   it('returns 500 with generic message for unknown errors', () => {
     filter.catch(new Error('kaboom'), host);
 

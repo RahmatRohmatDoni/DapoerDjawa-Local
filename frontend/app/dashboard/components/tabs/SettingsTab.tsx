@@ -22,7 +22,7 @@ import {
   CardHeader,
   CardTitle,
 } from '@/components/ui/card';
-import { Edit, Image as ImageIcon, Loader2, Plus, Ticket, Trash2, Users, X } from 'lucide-react';
+import { AlertCircle, Edit, Image as ImageIcon, Loader2, Plus, RefreshCw, Ticket, Trash2, Users, X } from 'lucide-react';
 import { toast } from '@/components/ui/toast';
 import type { HeroBanner, PromoCode } from '@/types/dashboard';
 
@@ -84,12 +84,14 @@ function extractBannerStoragePath(imageUrl?: string | null): string | null {
 
 function isValidBannerLinkUrl(url: string): boolean {
   if (!url) return true;
+  if (url.includes('\\') || /[\u0000-\u001f\u007f]/.test(url)) return false;
   if (url.startsWith('/')) return !url.startsWith('//');
   return /^https?:\/\//i.test(url);
 }
 
 export default function SettingsTab() {
   const [loading, setLoading] = useState(true);
+  const [fetchError, setFetchError] = useState<string | null>(null);
   const [banners, setBanners] = useState<HeroBanner[]>([]);
   const [promos, setPromos] = useState<PromoCode[]>([]);
   const [admins, setAdmins] = useState<AdminUser[]>([]);
@@ -98,6 +100,7 @@ export default function SettingsTab() {
   const [editingItem, setEditingItem] = useState<ModalItem | null>(null);
   const [savingAdmin, setSavingAdmin] = useState(false);
   const [savingPromo, setSavingPromo] = useState(false);
+  const [isDeletingAction, setIsDeletingAction] = useState(false);
   const [bannerFile, setBannerFile] = useState<File | null>(null);
   const [isUploadingBanner, setIsUploadingBanner] = useState(false);
   const [useCustomBannerLink, setUseCustomBannerLink] = useState(false);
@@ -134,6 +137,7 @@ export default function SettingsTab() {
   });
 
   const fetchData = useCallback(async () => {
+    setFetchError(null);
     try {
       const { data: { session } } = await supabase.auth.getSession();
       const token = session?.access_token;
@@ -149,19 +153,33 @@ export default function SettingsTab() {
           .order('created_at', { ascending: false }),
         fetch(`${API_URL}/admin/users`, {
           headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+          signal: AbortSignal.timeout(15000),
         }),
         supabase
           .from('produk')
           .select('id, nama_produk, slug')
           .order('nama_produk', { ascending: true }),
       ]);
-      if (resBanners.data) setBanners(resBanners.data);
-      if (resPromos.data) setPromos(resPromos.data);
+      const errors: string[] = [];
+      if (resBanners.error) errors.push('banner');
+      else if (resBanners.data) setBanners(resBanners.data);
+
+      if (resPromos.error) errors.push('promo');
+      else if (resPromos.data) setPromos(resPromos.data);
+
       if (resAdminsRaw.ok) {
-        const adminsJson = await resAdminsRaw.json();
-        if (adminsJson.data) setAdmins(adminsJson.data);
+        const adminsJson = await resAdminsRaw.json().catch(() => ({}));
+        if (Array.isArray(adminsJson.data)) setAdmins(adminsJson.data);
+      } else {
+        errors.push('daftar admin');
       }
+
       if (resProducts.data) setProductList(resProducts.data);
+      if (errors.length > 0) {
+        setFetchError(`Sebagian data gagal dimuat (${errors.join(', ')}).`);
+      }
+    } catch (err: unknown) {
+      setFetchError(err instanceof Error ? err.message : 'Gagal memuat pengaturan sistem.');
     } finally {
       setLoading(false);
     }
@@ -284,12 +302,12 @@ export default function SettingsTab() {
         const res = await fetch(`${API_URL}/settings/banners/${editingItem.id}`, {
           method: 'PUT',
           headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
-          body: JSON.stringify(payload)
+          body: JSON.stringify(payload),
+          signal: AbortSignal.timeout(15000),
         });
         if (!res.ok) {
-          let errMsg = 'Gagal update banner';
-          try { const err = await res.json(); errMsg = err.error || err.message || errMsg; } catch {}
-          throw new Error(errMsg);
+          const err = await res.json().catch(() => ({}));
+          throw new Error(err.error || err.message || 'Gagal update banner');
         }
         if (uploadedFileName && previousImageUrl && previousImageUrl !== finalImageUrl) {
           const oldPath = extractBannerStoragePath(previousImageUrl);
@@ -303,12 +321,12 @@ export default function SettingsTab() {
         const res = await fetch(`${API_URL}/settings/banners`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
-          body: JSON.stringify(payload)
+          body: JSON.stringify(payload),
+          signal: AbortSignal.timeout(15000),
         });
         if (!res.ok) {
-          let errMsg = 'Gagal menyimpan banner';
-          try { const err = await res.json(); errMsg = err.error || err.message || errMsg; } catch {}
-          throw new Error(errMsg);
+          const err = await res.json().catch(() => ({}));
+          throw new Error(err.error || err.message || 'Gagal menyimpan banner');
         }
         toast.add({ type: 'success', title: 'Banner baru berhasil ditambahkan!' });
       }
@@ -337,9 +355,13 @@ export default function SettingsTab() {
       const token = session?.access_token;
       const res = await fetch(`${API_URL}/settings/banners/${id}`, {
         method: 'DELETE',
-        headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}) }
+        headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+        signal: AbortSignal.timeout(15000),
       });
-      if (!res.ok) throw new Error('Gagal menghapus banner dari backend');
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        throw new Error(err.error || err.message || 'Gagal menghapus banner dari backend');
+      }
       const fileName = extractBannerStoragePath(bannerToDelete?.image_url);
       if (fileName) {
         try {
@@ -428,11 +450,12 @@ export default function SettingsTab() {
         const res = await fetch(`${API_URL}/settings/promos/${editingItem.id}`, {
           method: 'PUT',
           headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
-          body: JSON.stringify(payload)
+          body: JSON.stringify(payload),
+          signal: AbortSignal.timeout(15000),
         });
         if (!res.ok) {
-          let errMsg = `Status ${res.status}`;
-          try { const err = await res.json(); errMsg = err.error || err.message || errMsg; } catch {}
+          const err = await res.json().catch(() => ({}));
+          const errMsg = err.error || err.message || `Status ${res.status}`;
           toast.add({ type: 'error', title: `Gagal update promo: ${errMsg}` });
           return;
         }
@@ -441,11 +464,12 @@ export default function SettingsTab() {
         const res = await fetch(`${API_URL}/settings/promos`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
-          body: JSON.stringify(payload)
+          body: JSON.stringify(payload),
+          signal: AbortSignal.timeout(15000),
         });
         if (!res.ok) {
-          let errMsg = `Status ${res.status}`;
-          try { const err = await res.json(); errMsg = err.error || err.message || errMsg; } catch {}
+          const err = await res.json().catch(() => ({}));
+          const errMsg = err.error || err.message || `Status ${res.status}`;
           toast.add({ type: 'error', title: `Gagal menambahkan promo: ${errMsg}` });
           return;
         }
@@ -470,11 +494,12 @@ export default function SettingsTab() {
       const token = session?.access_token;
       const res = await fetch(`${API_URL}/settings/promos/${id}`, {
         method: 'DELETE',
-        headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}) }
+        headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+        signal: AbortSignal.timeout(15000),
       });
       if (!res.ok) {
-        let errMsg = `Status ${res.status}`;
-        try { const err = await res.json(); errMsg = err.error || err.message || errMsg; } catch {}
+        const err = await res.json().catch(() => ({}));
+        const errMsg = err.error || err.message || `Status ${res.status}`;
         toast.add({ type: 'error', title: `Gagal menghapus promo: ${errMsg}` });
         return;
       }
@@ -487,6 +512,7 @@ export default function SettingsTab() {
 
   const handleSaveAdmin = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (savingAdmin) return;
     const namaUser = adminForm.name.trim();
     const email = adminForm.email.trim().toLowerCase();
     if (!namaUser) return toast.add({ type: 'error', title: 'Nama admin wajib diisi.' });
@@ -506,10 +532,11 @@ export default function SettingsTab() {
             ...(token ? { Authorization: `Bearer ${token}` } : {}),
           },
           body: JSON.stringify({ nama_user: namaUser }),
+          signal: AbortSignal.timeout(15000),
         });
         if (!res.ok) {
-          let errMsg = `Status ${res.status}`;
-          try { const err = await res.json(); errMsg = err.error || err.message || errMsg; } catch {}
+          const err = await res.json().catch(() => ({}));
+          const errMsg = err.error || err.message || `Status ${res.status}`;
           toast.add({ type: 'error', title: `Gagal memperbarui admin: ${errMsg}` });
           return;
         }
@@ -540,6 +567,7 @@ export default function SettingsTab() {
           Authorization: `Bearer ${accessToken}`,
         },
         body: JSON.stringify({ name: namaUser, email }),
+        signal: AbortSignal.timeout(20000),
       });
       let result: AdminApiResult | null = null;
       try {
@@ -589,11 +617,12 @@ export default function SettingsTab() {
           'Content-Type': 'application/json',
           ...(token ? { Authorization: `Bearer ${token}` } : {})
         },
-        body: JSON.stringify({ role: 'user' })
+        body: JSON.stringify({ role: 'user' }),
+        signal: AbortSignal.timeout(15000),
       });
       if (!res.ok) {
-        let errMsg = `Status ${res.status}`;
-        try { const err = await res.json(); errMsg = err.error || err.message || errMsg; } catch {}
+        const err = await res.json().catch(() => ({}));
+        const errMsg = err.error || err.message || `Status ${res.status}`;
         toast.add({ type: 'error', title: `Gagal mengubah role admin: ${errMsg}` });
         return;
       }
@@ -605,15 +634,21 @@ export default function SettingsTab() {
   };
 
   const handleConfirmAction = async () => {
+    if (isDeletingAction) return;
     const { action, id } = confirmDialog;
     if (!action || !id) {
       closeConfirmDialog();
       return;
     }
     closeConfirmDialog();
-    if (action === 'delete-banner') await executeDeleteBanner(id);
-    if (action === 'delete-promo') await executeDeletePromo(id);
-    if (action === 'demote-admin') await executeDemoteAdmin(id);
+    setIsDeletingAction(true);
+    try {
+      if (action === 'delete-banner') await executeDeleteBanner(id);
+      if (action === 'delete-promo') await executeDeletePromo(id);
+      if (action === 'demote-admin') await executeDemoteAdmin(id);
+    } finally {
+      setIsDeletingAction(false);
+    }
   };
 
   const openModal = (
@@ -725,6 +760,18 @@ export default function SettingsTab() {
         </p>
       </div>
 
+      {fetchError && (
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
+          <div className="flex items-center gap-2">
+            <AlertCircle className="h-4 w-4 shrink-0 text-red-600" />
+            <span>{fetchError}</span>
+          </div>
+          <Button type="button" variant="outline" size="sm" onClick={() => void fetchData()} className="gap-1.5 border-red-200 text-red-700 hover:bg-red-100">
+            <RefreshCw className="h-3.5 w-3.5" /> Muat Ulang
+          </Button>
+        </div>
+      )}
+
       <Card className="border border-gray-100 shadow-sm rounded-2xl overflow-hidden bg-white">
         <CardHeader className="bg-gray-50/50 border-b border-gray-100 pb-4">
           <div className="flex justify-between items-center">
@@ -733,6 +780,7 @@ export default function SettingsTab() {
               <CardTitle>Carousel Banner Utama</CardTitle>
             </div>
             <Button
+              type="button"
               onClick={() => openModal('banner')}
               className="bg-amber-600 hover:bg-amber-700 text-white rounded-xl shadow-sm text-sm h-9"
             >
@@ -797,16 +845,22 @@ export default function SettingsTab() {
                   </div>
                   <div className="flex gap-2 shrink-0">
                     <Button
+                      type="button"
                       variant="outline"
                       size="icon"
+                      disabled={isDeletingAction}
+                      aria-label={`Edit banner ${b.title}`}
                       onClick={() => openModal('banner', b)}
                       className="h-8 w-8 rounded-lg"
                     >
                       <Edit className="w-4 h-4 text-gray-600" />
                     </Button>
                     <Button
+                      type="button"
                       variant="outline"
                       size="icon"
+                      disabled={isDeletingAction}
+                      aria-label={`Hapus banner ${b.title}`}
                       onClick={() => handleDeleteBanner(b.id)}
                       className="h-8 w-8 rounded-lg border-red-100 hover:bg-red-50"
                     >
@@ -828,6 +882,7 @@ export default function SettingsTab() {
               <CardTitle>Kode Promo Diskon</CardTitle>
             </div>
             <Button
+              type="button"
               onClick={() => openModal('promo')}
               className="bg-blue-600 hover:bg-blue-700 text-white rounded-xl shadow-sm text-sm h-9"
             >
@@ -909,16 +964,22 @@ export default function SettingsTab() {
                     </div>
                     <div className="flex gap-2 shrink-0">
                       <Button
+                        type="button"
                         variant="outline"
                         size="icon"
+                        disabled={isDeletingAction}
+                        aria-label={`Edit promo ${p.code}`}
                         onClick={() => openModal('promo', p)}
                         className="h-8 w-8 rounded-lg"
                       >
                         <Edit className="w-4 h-4 text-gray-600" />
                       </Button>
                       <Button
+                        type="button"
                         variant="outline"
                         size="icon"
+                        disabled={isDeletingAction}
+                        aria-label={`Hapus promo ${p.code}`}
                         onClick={() => handleDeletePromo(p.id)}
                         className="h-8 w-8 rounded-lg border-red-100 hover:bg-red-50"
                       >
@@ -941,6 +1002,7 @@ export default function SettingsTab() {
               <CardTitle>Akun Admin</CardTitle>
             </div>
             <Button
+              type="button"
               onClick={() => openModal('admin')}
               className="bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl shadow-sm text-sm h-9"
             >
@@ -990,16 +1052,22 @@ export default function SettingsTab() {
                           ADMIN
                         </span>
                         <Button
+                          type="button"
                           variant="outline"
                           size="icon"
+                          disabled={isDeletingAction}
+                          aria-label={`Edit admin ${a.nama_user}`}
                           onClick={() => openModal('admin', a)}
                           className="h-8 w-8 rounded-lg"
                         >
                           <Edit className="w-4 h-4 text-gray-600" />
                         </Button>
                         <Button
+                          type="button"
                           variant="outline"
                           size="icon"
+                          disabled={isDeletingAction}
+                          aria-label={`Turunkan hak akses ${a.nama_user}`}
                           onClick={() => handleDeleteAdmin(a.id_user)}
                           className="h-8 w-8 rounded-lg border-red-100 hover:bg-red-50"
                         >
@@ -1021,7 +1089,8 @@ export default function SettingsTab() {
             <button
               type="button"
               onClick={closeModal}
-              className="absolute top-4 right-4 text-gray-400 hover:text-gray-600"
+              disabled={isUploadingBanner || savingPromo || savingAdmin}
+              className="absolute top-4 right-4 text-gray-400 hover:text-gray-600 disabled:opacity-40"
               aria-label="Tutup"
             >
               <X className="w-5 h-5" />
@@ -1037,6 +1106,7 @@ export default function SettingsTab() {
                   <input
                     type="text"
                     required
+                    maxLength={200}
                     value={bannerForm.title}
                     onChange={(e) => setBannerForm({ ...bannerForm, title: e.target.value })}
                     className="w-full mt-1 p-2.5 border rounded-xl text-sm"
@@ -1047,6 +1117,7 @@ export default function SettingsTab() {
                   <label className="text-xs font-bold text-gray-700">Subtitle / Deskripsi</label>
                   <input
                     type="text"
+                    maxLength={300}
                     value={bannerForm.subtitle}
                     onChange={(e) => setBannerForm({ ...bannerForm, subtitle: e.target.value })}
                     className="w-full mt-1 p-2.5 border rounded-xl text-sm"
@@ -1058,6 +1129,7 @@ export default function SettingsTab() {
                   <label className="text-xs font-bold text-gray-700">Kode Promo</label>
                   <input
                     type="text"
+                    maxLength={50}
                     value={bannerForm.promo_code}
                     onChange={(e) => setBannerForm({ ...bannerForm, promo_code: e.target.value.toUpperCase() })}
                     className="w-full mt-1 p-2.5 border rounded-xl text-sm font-mono uppercase"
@@ -1069,6 +1141,7 @@ export default function SettingsTab() {
                   <label className="text-xs font-bold text-gray-700">Teks Tombol CTA</label>
                   <input
                     type="text"
+                    maxLength={100}
                     value={bannerForm.cta_text}
                     onChange={(e) => setBannerForm({ ...bannerForm, cta_text: e.target.value })}
                     className="w-full mt-1 p-2.5 border rounded-xl text-sm"
@@ -1141,6 +1214,7 @@ export default function SettingsTab() {
                   {(useCustomBannerLink || (bannerForm.link_url && !productList.some((p) => `/product/${p.slug || p.id}` === bannerForm.link_url))) && (
                     <input
                       type="text"
+                      maxLength={500}
                       value={bannerForm.link_url}
                       onChange={(e) => setBannerForm({ ...bannerForm, link_url: e.target.value })}
                       className="w-full mt-2 p-2.5 border rounded-xl text-sm"
@@ -1203,6 +1277,7 @@ export default function SettingsTab() {
                   <input
                     type="text"
                     required
+                    maxLength={50}
                     value={promoForm.code}
                     onChange={(e) => setPromoForm({ ...promoForm, code: e.target.value.toUpperCase() })}
                     className="w-full mt-1 p-2.5 border rounded-xl text-sm font-mono uppercase"
@@ -1329,6 +1404,7 @@ export default function SettingsTab() {
                   <input
                     type="text"
                     required
+                    maxLength={100}
                     value={adminForm.name}
                     onChange={(e) => setAdminForm({ ...adminForm, name: e.target.value })}
                     className="w-full mt-1 p-2.5 border rounded-xl text-sm"
@@ -1341,6 +1417,7 @@ export default function SettingsTab() {
                   <input
                     type="email"
                     required
+                    maxLength={255}
                     value={adminForm.email}
                     onChange={(e) => setAdminForm({ ...adminForm, email: e.target.value })}
                     className="w-full mt-1 p-2.5 border rounded-xl text-sm disabled:bg-gray-100 disabled:text-gray-500"
@@ -1404,10 +1481,11 @@ export default function SettingsTab() {
           <AlertDialogFooter>
             <AlertDialogCancel className="rounded-xl">Batal</AlertDialogCancel>
             <AlertDialogAction
+              disabled={isDeletingAction}
               onClick={handleConfirmAction}
-              className="rounded-xl bg-red-600 hover:bg-red-700 focus:ring-red-600"
+              className="rounded-xl bg-red-600 hover:bg-red-700 focus:ring-red-600 disabled:opacity-60"
             >
-              {confirmContent.actionText}
+              {isDeletingAction ? 'Memproses...' : confirmContent.actionText}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>

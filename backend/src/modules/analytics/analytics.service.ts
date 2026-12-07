@@ -9,6 +9,8 @@ import { runFpGrowth } from './fp-growth.engine';
 const EMPTY_RESULT = { success: true, recommendations: [], source: 'none' };
 const MONTH_NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Ags', 'Sep', 'Okt', 'Nov', 'Des'];
 const MS_PER_DAY = 86400000;
+/** Store timezone: Balikpapan WITA (Asia/Makassar, permanent UTC+8, no DST) */
+const WITA_OFFSET_MS = 8 * 60 * 60 * 1000;
 const PAGE_SIZE = 1000;
 const MAX_FP_GROWTH_TRANSACTIONS = 10_000;
 
@@ -16,13 +18,27 @@ function emptyPeriod() {
   return { revenue: 0, orders: 0 };
 }
 
+function getWitaDateParts(utcMs: number) {
+  const shifted = new Date(utcMs + WITA_OFFSET_MS);
+  return {
+    year: shifted.getUTCFullYear(),
+    month: shifted.getUTCMonth(),
+    day: shifted.getUTCDate(),
+    hour: shifted.getUTCHours(),
+  };
+}
+
+function witaDayStartUtcMs(year: number, month: number, day: number): number {
+  return Date.UTC(year, month, day) - WITA_OFFSET_MS;
+}
+
 function filterSortMapDaily(
-  dailyMap: Map<string, { label: string; revenue: number; orders: number; rawDate: Date }>,
-  cutoff: Date,
+  dailyMap: Map<string, { label: string; revenue: number; orders: number; sortMs: number }>,
+  cutoffMs: number,
 ) {
   return Array.from(dailyMap.values())
-    .filter((i) => i.rawDate >= cutoff)
-    .sort((a, b) => a.rawDate.getTime() - b.rawDate.getTime())
+    .filter((i) => i.sortMs >= cutoffMs)
+    .sort((a, b) => a.sortMs - b.sortMs)
     .map((i) => ({ name: i.label, revenue: i.revenue, orders: i.orders }));
 }
 
@@ -348,14 +364,19 @@ export class AnalyticsService {
 
       const supabase = this.supabaseService.adminClient;
 
-      const now = new Date();
-      const firstDayOfMonth = new Date(now.getFullYear(), now.getMonth(), 1);
-      const firstDayOfYear = new Date(now.getFullYear(), 0, 1);
+      const nowMs = Date.now();
+      const nowWita = getWitaDateParts(nowMs);
+      const startOfTodayMs = witaDayStartUtcMs(nowWita.year, nowWita.month, nowWita.day);
+      const cutoff7dMs = startOfTodayMs - 7 * MS_PER_DAY;
+      const cutoff30dMs = startOfTodayMs - 30 * MS_PER_DAY;
+      const startOfMonthMs = witaDayStartUtcMs(nowWita.year, nowWita.month, 1);
+      const startOfYearMs = witaDayStartUtcMs(nowWita.year, 0, 1);
+
       const sinceIso =
         normalizedTimeframe === 'thisMonth'
-          ? firstDayOfMonth.toISOString()
+          ? new Date(startOfMonthMs).toISOString()
           : normalizedTimeframe === 'thisYear'
-            ? firstDayOfYear.toISOString()
+            ? new Date(startOfYearMs).toISOString()
             : undefined;
 
       const [
@@ -425,18 +446,11 @@ export class AnalyticsService {
       let totalRevenue = 0;
       const productCounts: Record<string, { nama: string; terjual: number; harga: string }> = {};
 
-      const nowMs = now.getTime();
-      const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-      const cutoff7d = new Date(nowMs - 7 * MS_PER_DAY); cutoff7d.setHours(0, 0, 0, 0);
-      const cutoff30d = new Date(nowMs - 30 * MS_PER_DAY); cutoff30d.setHours(0, 0, 0, 0);
-      const startOfMonth = new Date(now.getFullYear(), now.getMonth(), 1);
-      const startOfYear = new Date(now.getFullYear(), 0, 1);
-
       const hourlyMap = new Map<number, { revenue: number; orders: number }>();
       for (let h = 0; h <= 23; h++) hourlyMap.set(h, emptyPeriod());
 
-      const dailyMap = new Map<string, { label: string; revenue: number; orders: number; rawDate: Date }>();
-      const monthlyMap = new Map<string, { label: string; revenue: number; orders: number; rawDate: Date }>();
+      const dailyMap = new Map<string, { label: string; revenue: number; orders: number; sortMs: number }>();
+      const monthlyMap = new Map<string, { label: string; revenue: number; orders: number; sortMs: number }>();
 
       const periodAcc = {
         today: emptyPeriod(), last7: emptyPeriod(), last30: emptyPeriod(),
@@ -446,31 +460,37 @@ export class AnalyticsService {
       orders.forEach((order) => {
         const revenue = Number(order.grand_total) || 0;
         totalRevenue += revenue;
-        const date = new Date(order.created_at);
+        const orderMs = new Date(order.created_at).getTime();
 
-        if (date >= startOfToday) {
-          periodAcc.today.revenue += revenue;
-          periodAcc.today.orders += 1;
-          const h = hourlyMap.get(date.getHours())!;
-          h.revenue += revenue;
-          h.orders += 1;
+        if (Number.isFinite(orderMs)) {
+          const orderWita = getWitaDateParts(orderMs);
+
+          if (orderMs >= startOfTodayMs) {
+            periodAcc.today.revenue += revenue;
+            periodAcc.today.orders += 1;
+            const h = hourlyMap.get(orderWita.hour)!;
+            h.revenue += revenue;
+            h.orders += 1;
+          }
+          if (orderMs >= cutoff7dMs) { periodAcc.last7.revenue += revenue; periodAcc.last7.orders += 1; }
+          if (orderMs >= cutoff30dMs) { periodAcc.last30.revenue += revenue; periodAcc.last30.orders += 1; }
+          if (orderMs >= startOfMonthMs) { periodAcc.thisMonth.revenue += revenue; periodAcc.thisMonth.orders += 1; }
+          if (orderMs >= startOfYearMs) { periodAcc.thisYear.revenue += revenue; periodAcc.thisYear.orders += 1; }
+
+          const dayKey = `${orderWita.year}-${String(orderWita.month + 1).padStart(2, '0')}-${String(orderWita.day).padStart(2, '0')}`;
+          const dayLabel = `${orderWita.day} ${MONTH_NAMES[orderWita.month]}`;
+          const daySortMs = witaDayStartUtcMs(orderWita.year, orderWita.month, orderWita.day);
+          if (!dailyMap.has(dayKey)) dailyMap.set(dayKey, { label: dayLabel, revenue: 0, orders: 0, sortMs: daySortMs });
+          dailyMap.get(dayKey)!.revenue += revenue;
+          dailyMap.get(dayKey)!.orders += 1;
+
+          const monthKey = `${orderWita.year}-${String(orderWita.month + 1).padStart(2, '0')}`;
+          const monthLabel = `${MONTH_NAMES[orderWita.month]} ${orderWita.year.toString().slice(-2)}`;
+          const monthSortMs = witaDayStartUtcMs(orderWita.year, orderWita.month, 1);
+          if (!monthlyMap.has(monthKey)) monthlyMap.set(monthKey, { label: monthLabel, revenue: 0, orders: 0, sortMs: monthSortMs });
+          monthlyMap.get(monthKey)!.revenue += revenue;
+          monthlyMap.get(monthKey)!.orders += 1;
         }
-        if (date >= cutoff7d) { periodAcc.last7.revenue += revenue; periodAcc.last7.orders += 1; }
-        if (date >= cutoff30d) { periodAcc.last30.revenue += revenue; periodAcc.last30.orders += 1; }
-        if (date >= startOfMonth) { periodAcc.thisMonth.revenue += revenue; periodAcc.thisMonth.orders += 1; }
-        if (date >= startOfYear) { periodAcc.thisYear.revenue += revenue; periodAcc.thisYear.orders += 1; }
-
-        const dayKey = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
-        const dayLabel = `${date.getDate()} ${MONTH_NAMES[date.getMonth()]}`;
-        if (!dailyMap.has(dayKey)) dailyMap.set(dayKey, { label: dayLabel, revenue: 0, orders: 0, rawDate: date });
-        dailyMap.get(dayKey)!.revenue += revenue;
-        dailyMap.get(dayKey)!.orders += 1;
-
-        const monthKey = `${date.getFullYear()}-${date.getMonth()}`;
-        const monthLabel = `${MONTH_NAMES[date.getMonth()]} ${date.getFullYear().toString().slice(-2)}`;
-        if (!monthlyMap.has(monthKey)) monthlyMap.set(monthKey, { label: monthLabel, revenue: 0, orders: 0, rawDate: date });
-        monthlyMap.get(monthKey)!.revenue += revenue;
-        monthlyMap.get(monthKey)!.orders += 1;
 
         const items = order.order_items as unknown as Array<{ product_name: string; price: number | string; qty: number }>;
         if (Array.isArray(items)) {
@@ -489,12 +509,12 @@ export class AnalyticsService {
         .map(([hour, data]) => ({ name: `${String(hour).padStart(2, '0')}:00`, revenue: data.revenue, orders: data.orders }));
 
       const chartThisYear = Array.from(monthlyMap.values())
-        .filter((i) => i.rawDate >= startOfYear)
-        .sort((a, b) => a.rawDate.getTime() - b.rawDate.getTime())
+        .filter((i) => i.sortMs >= startOfYearMs)
+        .sort((a, b) => a.sortMs - b.sortMs)
         .map((i) => ({ name: i.label, revenue: i.revenue, orders: i.orders }));
 
       const chartAllTime = Array.from(monthlyMap.values())
-        .sort((a, b) => a.rawDate.getTime() - b.rawDate.getTime())
+        .sort((a, b) => a.sortMs - b.sortMs)
         .map((i) => ({ name: i.label, revenue: i.revenue, orders: i.orders }));
 
       const topProducts = Object.values(productCounts)
@@ -509,9 +529,9 @@ export class AnalyticsService {
         totalProducts,
         chartData: {
           today: chartToday,
-          last7: filterSortMapDaily(dailyMap, cutoff7d),
-          last30: filterSortMapDaily(dailyMap, cutoff30d),
-          thisMonth: filterSortMapDaily(dailyMap, startOfMonth),
+          last7: filterSortMapDaily(dailyMap, cutoff7dMs),
+          last30: filterSortMapDaily(dailyMap, cutoff30dMs),
+          thisMonth: filterSortMapDaily(dailyMap, startOfMonthMs),
           thisYear: chartThisYear,
           allTime: chartAllTime,
         },

@@ -1,4 +1,4 @@
-import { BadRequestException, ConflictException, InternalServerErrorException } from '@nestjs/common';
+import { BadRequestException, ConflictException, InternalServerErrorException, NotFoundException } from '@nestjs/common';
 import { Test, TestingModule } from '@nestjs/testing';
 import { plainToInstance } from 'class-transformer';
 import { validate } from 'class-validator';
@@ -133,6 +133,24 @@ describe('AdminService', () => {
         'customer_name.ilike.%Budi%,invoice_number.ilike.%Budi%,customer_phone.ilike.%Budi%',
       );
     });
+
+    it('should sanitize PostgREST filter injection characters in search query', async () => {
+      const chain1 = mockQueryChain({ data: [], error: null, count: 0 });
+      await service.getAllOrders(1, 10, undefined, 'a,status.eq.paid');
+      expect(chain1.or).toHaveBeenCalledWith(
+        'customer_name.ilike.%a status eq paid%,invoice_number.ilike.%a status eq paid%,customer_phone.ilike.%a status eq paid%',
+      );
+
+      const chain2 = mockQueryChain({ data: [], error: null, count: 0 });
+      await service.getAllOrders(1, 10, undefined, 'foo(bar)*baz\\qux%10_2');
+      expect(chain2.or).toHaveBeenCalledWith(
+        'customer_name.ilike.%foo bar baz qux\\%10\\_2%,invoice_number.ilike.%foo bar baz qux\\%10\\_2%,customer_phone.ilike.%foo bar baz qux\\%10\\_2%',
+      );
+
+      const chain3 = mockQueryChain({ data: [], error: null, count: 0 });
+      await service.getAllOrders(1, 10, undefined, ',,,((()))***');
+      expect(chain3.or).not.toHaveBeenCalled();
+    });
   });
 
   // ───── updateOrderStatus ─────
@@ -153,7 +171,7 @@ describe('AdminService', () => {
             return {
               select: jest.fn().mockReturnValue({
                 eq: jest.fn().mockReturnValue({
-                  single: jest.fn().mockResolvedValue({ data: currentOrder, error: fetchError }),
+                  maybeSingle: jest.fn().mockResolvedValue({ data: currentOrder, error: fetchError }),
                 }),
               }),
             };
@@ -165,7 +183,7 @@ describe('AdminService', () => {
                 eq: jest.fn().mockReturnValue({
                   eq: jest.fn().mockReturnValue({
                     select: jest.fn().mockReturnValue({
-                      single: jest.fn().mockResolvedValue(updateResult),
+                      maybeSingle: jest.fn().mockResolvedValue(updateResult),
                     }),
                   }),
                 }),
@@ -207,9 +225,12 @@ describe('AdminService', () => {
       await expect(service.updateOrderStatus('o1', 'bogus')).rejects.toThrow(ConflictException);
     });
 
-    it('should throw ConflictException when order not found', async () => {
-      mockOrderAndUpdate(null, { message: 'not found' });
-      await expect(service.updateOrderStatus('o1', 'paid')).rejects.toThrow(ConflictException);
+    it('should throw NotFoundException when order not found and 500 on fetch DB error', async () => {
+      mockOrderAndUpdate(null, null);
+      await expect(service.updateOrderStatus('o1', 'paid')).rejects.toThrow(NotFoundException);
+
+      mockOrderAndUpdate(null, { message: 'connection refused' });
+      await expect(service.updateOrderStatus('o1', 'paid')).rejects.toThrow(InternalServerErrorException);
     });
 
     it('should throw ConflictException when order is already terminal', async () => {
@@ -231,13 +252,20 @@ describe('AdminService', () => {
       await expect(service.updateOrderStatus('o1', 'shipped')).rejects.toThrow(ConflictException);
     });
 
-    it('should throw ConflictException on optimistic lock failure (race condition)', async () => {
+    it('should throw ConflictException on optimistic lock failure (race condition) and 500 on DB error', async () => {
       mockOrderAndUpdate(
         { id: 'o1', status: 'pending', promo_code: null, discount: 0 },
         null,
-        { data: null, error: { message: 'no rows' } },
+        { data: null, error: null },
       );
       await expect(service.updateOrderStatus('o1', 'paid')).rejects.toThrow(ConflictException);
+
+      mockOrderAndUpdate(
+        { id: 'o1', status: 'pending', promo_code: null, discount: 0 },
+        null,
+        { data: null, error: { message: 'deadlock' } },
+      );
+      await expect(service.updateOrderStatus('o1', 'paid')).rejects.toThrow(InternalServerErrorException);
     });
 
     it('should restore stock when cancelling a paid order', async () => {
@@ -296,7 +324,7 @@ describe('AdminService', () => {
             return {
               select: jest.fn().mockReturnValue({
                 eq: jest.fn().mockReturnValue({
-                  single: jest.fn().mockResolvedValue({
+                  maybeSingle: jest.fn().mockResolvedValue({
                     data: { id: 'o1', status: 'paid', promo_code: null, discount: 0 },
                     error: null,
                   }),
@@ -310,7 +338,7 @@ describe('AdminService', () => {
                 eq: jest.fn().mockReturnValue({
                   eq: jest.fn().mockReturnValue({
                     select: jest.fn().mockReturnValue({
-                      single: jest.fn().mockResolvedValue({
+                      maybeSingle: jest.fn().mockResolvedValue({
                         data: { id: 'o1', status: 'cancelled' },
                         error: null,
                       }),
@@ -433,7 +461,7 @@ describe('AdminService', () => {
           eq: jest.fn().mockReturnValue({
             eq: jest.fn().mockReturnValue({
               select: jest.fn().mockReturnValue({
-                single: jest.fn().mockResolvedValue({
+                maybeSingle: jest.fn().mockResolvedValue({
                   data: { id_user: 'u2', role: 'user' },
                   error: null,
                 }),
@@ -457,23 +485,35 @@ describe('AdminService', () => {
       await expect(service.changeUserRole('u2', 'superadmin', caller)).rejects.toThrow(ConflictException);
     });
 
-    it('should throw ConflictException on DB error (e.g. owner cant be changed)', async () => {
+    it('should throw ConflictException when target is not an admin (e.g. owner) and 500 on real DB error', async () => {
       mockFrom.mockReturnValue({
         update: jest.fn().mockReturnValue({
           eq: jest.fn().mockReturnValue({
             eq: jest.fn().mockReturnValue({
               select: jest.fn().mockReturnValue({
-                single: jest.fn().mockResolvedValue({
+                maybeSingle: jest.fn().mockResolvedValue({ data: null, error: null }),
+              }),
+            }),
+          }),
+        }),
+      });
+      await expect(service.changeUserRole('u2', 'user', caller)).rejects.toThrow(ConflictException);
+
+      mockFrom.mockReturnValue({
+        update: jest.fn().mockReturnValue({
+          eq: jest.fn().mockReturnValue({
+            eq: jest.fn().mockReturnValue({
+              select: jest.fn().mockReturnValue({
+                maybeSingle: jest.fn().mockResolvedValue({
                   data: null,
-                  error: { message: 'PGRST116' },
+                  error: { code: '08006', message: 'connection lost' },
                 }),
               }),
             }),
           }),
         }),
       });
-
-      await expect(service.changeUserRole('u2', 'user', caller)).rejects.toThrow(ConflictException);
+      await expect(service.changeUserRole('u2', 'user', caller)).rejects.toThrow(InternalServerErrorException);
     });
   });
 
@@ -608,7 +648,7 @@ describe('AdminService', () => {
           eq: jest.fn().mockReturnValue({
             in: jest.fn().mockReturnValue({
               select: jest.fn().mockReturnValue({
-                single: jest.fn().mockResolvedValue({
+                maybeSingle: jest.fn().mockResolvedValue({
                   data: { id_user: 'admin-1', nama_user: 'Budi Baru', role: 'admin' },
                   error: null,
                 }),
@@ -629,6 +669,56 @@ describe('AdminService', () => {
           details: { nama_user: 'Budi Baru' },
         }),
       );
+    });
+
+    it('throws NotFoundException when admin missing and 500 on real DB error', async () => {
+      mockFrom.mockReturnValue({
+        update: jest.fn().mockReturnValue({
+          eq: jest.fn().mockReturnValue({
+            in: jest.fn().mockReturnValue({
+              select: jest.fn().mockReturnValue({
+                maybeSingle: jest.fn().mockResolvedValue({ data: null, error: null }),
+              }),
+            }),
+          }),
+        }),
+      });
+      await expect(service.updateAdminName('missing', 'Budi')).rejects.toThrow(NotFoundException);
+
+      mockFrom.mockReturnValue({
+        update: jest.fn().mockReturnValue({
+          eq: jest.fn().mockReturnValue({
+            in: jest.fn().mockReturnValue({
+              select: jest.fn().mockReturnValue({
+                maybeSingle: jest.fn().mockResolvedValue({ data: null, error: { message: 'db down' } }),
+              }),
+            }),
+          }),
+        }),
+      });
+      await expect(service.updateAdminName('admin-1', 'Budi')).rejects.toThrow(InternalServerErrorException);
+    });
+  });
+
+  // ───── inviteAdmin Auth 409 edge case ─────
+
+  describe('inviteAdmin auth conflict mapping', () => {
+    it('maps Supabase already-registered inviteUserByEmail error to 409 ConflictException', async () => {
+      mockFrom.mockReturnValue({
+        select: jest.fn().mockReturnValue({
+          ilike: jest.fn().mockReturnValue({
+            maybeSingle: jest.fn().mockResolvedValue({ data: null, error: null }),
+          }),
+        }),
+      });
+      mockInviteUserByEmail.mockResolvedValue({
+        data: { user: null },
+        error: { status: 422, message: 'A user with this email address has already been registered' },
+      });
+
+      await expect(
+        service.inviteAdmin('orphan@x.com', 'Orphan', null, null, 'http://localhost'),
+      ).rejects.toThrow(ConflictException);
     });
   });
 
@@ -728,7 +818,9 @@ describe('AdminService', () => {
           if (varianCount === 2) {
             return {
               delete: jest.fn().mockReturnValue({
-                eq: jest.fn().mockResolvedValue({ error: null }),
+                eq: jest.fn().mockReturnValue({
+                  select: jest.fn().mockResolvedValue({ data: [{ id: 'var-1' }], error: null }),
+                }),
               }),
             };
           }
@@ -854,7 +946,7 @@ describe('AdminService', () => {
           return {
             select: jest.fn().mockReturnValue({
               eq: jest.fn().mockReturnValue({
-                single: jest.fn().mockResolvedValue({ data: freshRecord, error: null }),
+                maybeSingle: jest.fn().mockResolvedValue({ data: freshRecord, error: null }),
               }),
             }),
           };
@@ -877,6 +969,155 @@ describe('AdminService', () => {
       expect(mockAuditLog).toHaveBeenCalledWith(
         expect.objectContaining({ action: 'update_product', entity_id: 'var-1' }),
       );
+    });
+
+    it('createProduct retries with random slug suffix on concurrent PG 23505 collision', async () => {
+      let produkCalls = 0;
+      const insertedSlugs: string[] = [];
+      mockFrom.mockImplementation((table: string) => {
+        if (table === 'produk') {
+          produkCalls++;
+          if (produkCalls === 1) {
+            return {
+              select: jest.fn().mockReturnValue({
+                ilike: jest.fn().mockReturnValue({
+                  maybeSingle: jest.fn().mockResolvedValue({ data: null, error: null }),
+                }),
+              }),
+            };
+          }
+          if (produkCalls === 2) {
+            return {
+              select: jest.fn().mockReturnValue({
+                eq: jest.fn().mockReturnValue({
+                  maybeSingle: jest.fn().mockResolvedValue({ data: null, error: null }),
+                }),
+              }),
+            };
+          }
+          if (produkCalls === 3) {
+            return {
+              insert: jest.fn().mockImplementation((rows: Array<{ slug: string }>) => {
+                insertedSlugs.push(rows[0].slug);
+                return {
+                  select: jest.fn().mockReturnValue({
+                    single: jest.fn().mockResolvedValue({
+                      data: null,
+                      error: { code: '23505', message: 'duplicate key value violates unique constraint' },
+                    }),
+                  }),
+                };
+              }),
+            };
+          }
+          return {
+            insert: jest.fn().mockImplementation((rows: Array<{ slug: string }>) => {
+              insertedSlugs.push(rows[0].slug);
+              return {
+                select: jest.fn().mockReturnValue({
+                  single: jest.fn().mockResolvedValue({ data: { id: 'prod-retry' }, error: null }),
+                }),
+              };
+            }),
+          };
+        }
+        return {
+          insert: jest.fn().mockReturnValue({
+            select: jest.fn().mockReturnValue({
+              single: jest.fn().mockResolvedValue({
+                data: { id: 'var-retry', produk_id: 'prod-retry', ukuran: '300gr', price: 75000, stok: 5 },
+                error: null,
+              }),
+            }),
+          }),
+        };
+      });
+
+      const res = await service.createProduct(
+        {
+          nama_produk: 'Kastengel',
+          ukuran: '300gr',
+          price: 75000,
+          stok: 5,
+          berat: 300,
+          tinggi: 7,
+          diameter: 9,
+          img: 'https://img/1.jpg',
+          foto_2: 'https://img/2.jpg',
+        },
+        caller,
+      );
+
+      expect(res.success).toBe(true);
+      expect(insertedSlugs).toHaveLength(2);
+      expect(insertedSlugs[0]).toBe('kastengel');
+      expect(insertedSlugs[1]).toMatch(/^kastengel-[0-9a-f]{8}$/);
+    });
+
+    it('updateProduct rolls back parent produk changes if produk_varian update fails', async () => {
+      const parentUpdates: Array<Record<string, unknown>> = [];
+      let varianCalls = 0;
+
+      mockFrom.mockImplementation((table: string) => {
+        if (table === 'produk_varian') {
+          varianCalls++;
+          if (varianCalls === 1) {
+            return {
+              select: jest.fn().mockReturnValue({
+                eq: jest.fn().mockReturnValue({
+                  maybeSingle: jest.fn().mockResolvedValue({
+                    data: {
+                      id: 'var-1',
+                      produk_id: 'prod-1',
+                      ukuran: '300gr',
+                      price: 75000,
+                      stok: 20,
+                      img: 'https://img/1.jpg',
+                      foto_2: null,
+                      foto_3: null,
+                      produk: { nama_produk: 'Nama Lama', deskripsi: 'Desk Lama' },
+                    },
+                    error: null,
+                  }),
+                }),
+              }),
+            };
+          }
+          return {
+            update: jest.fn().mockReturnValue({
+              eq: jest.fn().mockReturnValue({
+                select: jest.fn().mockReturnValue({
+                  maybeSingle: jest.fn().mockResolvedValue({ data: null, error: { message: 'variant update failed' } }),
+                }),
+              }),
+            }),
+          };
+        }
+        return {
+          update: jest.fn().mockImplementation((payload: Record<string, unknown>) => {
+            parentUpdates.push(payload);
+            return { eq: jest.fn().mockResolvedValue({ error: null }) };
+          }),
+        };
+      });
+
+      await expect(
+        service.updateProduct('var-1', { nama_produk: 'Nama Baru', price: 85000 }, caller),
+      ).rejects.toThrow(InternalServerErrorException);
+
+      expect(parentUpdates).toEqual([{ nama_produk: 'Nama Baru' }, { nama_produk: 'Nama Lama' }]);
+    });
+
+    it('deleteProduct throws NotFoundException when variant does not exist', async () => {
+      mockFrom.mockReturnValue({
+        select: jest.fn().mockReturnValue({
+          eq: jest.fn().mockReturnValue({
+            maybeSingle: jest.fn().mockResolvedValue({ data: null, error: null }),
+          }),
+        }),
+      });
+
+      await expect(service.deleteProduct('missing-var', caller)).rejects.toThrow(NotFoundException);
     });
   });
 

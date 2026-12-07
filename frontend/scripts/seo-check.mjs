@@ -1,21 +1,41 @@
 #!/usr/bin/env node
 /* eslint-disable @typescript-eslint/no-unused-expressions */
 // Usage: node scripts/seo-check.mjs https://www.dapoerdjawa.my.id
-const BASE = (process.argv[2] || 'https://www.dapoerdjawa.my.id').replace(/\/$/, '');
+const STORE_ORIGIN = 'https://www.dapoerdjawa.my.id';
+const BASE = (process.argv[2] || STORE_ORIGIN).replace(/\/$/, '');
+const FETCH_TIMEOUT_MS = 15000;
 const fails = [];
 const passes = [];
 const ok = (m) => passes.push(m);
 const bad = (m) => fails.push(m);
 
+function rewriteToBase(url) {
+  if (BASE !== STORE_ORIGIN && url.startsWith(STORE_ORIGIN)) {
+    return BASE + url.slice(STORE_ORIGIN.length);
+  }
+  return url;
+}
+
 async function head(url) {
   try {
-    const r = await fetch(url, { method: 'HEAD', redirect: 'follow' });
+    const r = await fetch(rewriteToBase(url), {
+      method: 'HEAD',
+      redirect: 'follow',
+      signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+    });
     return r.status;
   } catch { return 0; }
 }
 async function get(url) {
-  const r = await fetch(url, { redirect: 'follow' });
-  return { status: r.status, text: await r.text(), headers: r.headers, url: r.url };
+  try {
+    const r = await fetch(rewriteToBase(url), {
+      redirect: 'follow',
+      signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+    });
+    return { status: r.status, text: await r.text(), headers: r.headers, url: r.url };
+  } catch {
+    return { status: 0, text: '', headers: new Headers(), url: '' };
+  }
 }
 
 function meta(html, pattern) {
@@ -131,9 +151,11 @@ function collectAssetUrls(html) {
     ok('no product urls in sitemap (dynamic, needs Supabase)');
   }
 
-  // llms.txt
+  // llms.txt & RSS
   const llms = await head(`${BASE}/llms.txt`);
   llms === 200 ? ok('llms.txt 200') : bad(`llms.txt ${llms}`);
+  const rss = await head(`${BASE}/panduan/rss.xml`);
+  rss === 200 ? ok('panduan/rss.xml 200') : bad(`panduan/rss.xml ${rss}`);
 
   // Results
   console.log('PASS');

@@ -14,48 +14,7 @@ const SettingsTab = dynamic(() => import('./tabs/SettingsTab'), { ssr: false, lo
 const AuditTab = dynamic(() => import('./tabs/AuditTab'), { ssr: false, loading: () => <div className="animate-shimmer h-96 rounded-2xl bg-gray-100" /> });
 import Sidebar from './Sidebar';
 
-export interface DashboardStats {
-  success: boolean;
-  totalRevenue?: number;
-  totalOrders?: number;
-  totalProducts?: number;
-  chartData?: {
-    today?: { name: string; revenue: number; orders?: number }[];
-    last7?: { name: string; revenue: number; orders?: number }[];
-    last30?: { name: string; revenue: number; orders?: number }[];
-    thisMonth?: { name: string; revenue: number; orders?: number }[];
-    thisYear?: { name: string; revenue: number; orders?: number }[];
-    allTime?: { name: string; revenue: number; orders?: number }[];
-  };
-  periodStats?: {
-    today?: { revenue: number; orders: number };
-    last7?: { revenue: number; orders: number };
-    last30?: { revenue: number; orders: number };
-    thisMonth?: { revenue: number; orders: number };
-    thisYear?: { revenue: number; orders: number };
-    allTime?: { revenue: number; orders: number };
-  };
-  topProducts?: { nama: string; terjual: number; harga: string; gambar?: string }[];
-  activeRulesCount?: number;
-  fpGrowthRules?: Array<{
-    product_a: string;
-    product_b: string;
-    product_c?: string | null;
-    support: number;
-    confidence: number;
-    lift?: number;
-    image_a?: string;
-    image_b?: string;
-    image_c?: string | null;
-  }>;
-  error?: string;
-}
-
-interface DashboardClientProps {
-  initialStats: DashboardStats;
-}
-
-export default function DashboardClient({ initialStats }: DashboardClientProps) {
+export default function DashboardClient() {
   const router = useRouter();
   const [role, setRole] = useState<Role | null>(null);
   const [activeTab, setActiveTab] = useState<Tab>('orders');
@@ -122,6 +81,7 @@ export default function DashboardClient({ initialStats }: DashboardClientProps) 
     <div className="container mx-auto max-w-7xl px-3 sm:px-4 md:px-6 pt-20 sm:pt-24 md:pt-32 pb-16 flex flex-col md:flex-row gap-4 md:gap-8">
       {/* Mobile hamburger */}
       <button
+        type="button"
         onClick={() => setSidebarOpen(true)}
         className="md:hidden flex items-center gap-2 self-start px-3 py-2 rounded-lg border border-gray-200 bg-white shadow-sm text-sm font-medium text-gray-700 hover:bg-gray-50 transition-colors"
         aria-label="Buka menu"
@@ -140,7 +100,7 @@ export default function DashboardClient({ initialStats }: DashboardClientProps) 
         onClose={() => setSidebarOpen(false)}
       />
       <div className="flex-1 flex flex-col min-h-0 min-w-0 w-full">
-        {activeTab === 'overview' && role === 'owner' && <OverviewTab initialStats={initialStats} />}
+        {activeTab === 'overview' && role === 'owner' && <OverviewTab />}
         {activeTab === 'products' && (role === 'owner' || role === 'admin') && <ProductsTab />}
         {activeTab === 'orders' && (role === 'owner' || role === 'admin') && <OrdersTab />}
         {activeTab === 'settings' && role === 'owner' && <SettingsTab />}

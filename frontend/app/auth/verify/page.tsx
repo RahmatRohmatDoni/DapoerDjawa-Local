@@ -7,7 +7,7 @@ import { Loader2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { toast } from '@/components/ui/toast';
 import OtpInput, { type OtpInputRef } from '@/components/ui/OtpInput';
-import { API_URL } from '@/lib/api';
+import { API_URL, fetchWithTimeout } from '@/lib/api';
 import { supabase } from '@/lib/supabase';
 
 const OTP_LENGTH = 6;
@@ -46,10 +46,14 @@ function VerifyContent() {
         // Delete rejected OAuth user from auth.users via backend
         const { data: { session } } = await supabase.auth.getSession();
         if (session?.access_token) {
-          await fetch(`${API_URL}/auth/reject-oauth`, {
-            method: 'DELETE',
-            headers: { Authorization: `Bearer ${session.access_token}` },
-          }).catch(() => {});
+          await fetchWithTimeout(
+            `${API_URL}/auth/reject-oauth`,
+            {
+              method: 'DELETE',
+              headers: { Authorization: `Bearer ${session.access_token}` },
+            },
+            10000,
+          ).catch(() => {});
         }
         await supabase.auth.signOut();
         router.replace('/register');
@@ -91,6 +95,7 @@ function VerifyContent() {
   }, [router]);
 
   const handleVerify = async () => {
+    if (isVerifying) return;
     const code = otp.join('');
     if (code.length !== OTP_LENGTH) {
       return toast.add({ type: 'error', title: 'Kode Tidak Lengkap', description: `Masukkan ${OTP_LENGTH} digit kode OTP.` });
@@ -141,7 +146,7 @@ function VerifyContent() {
   };
 
   const handleResend = async () => {
-    if (resendTimer > 0) return;
+    if (resendTimer > 0 || isVerifying) return;
     setIsVerifying(true);
     const { error } = await supabase.auth.signInWithOtp({
       email,
@@ -216,7 +221,7 @@ function VerifyContent() {
         {resendTimer > 0 ? (
           <span className="text-gray-400">Kirim ulang dalam {resendTimer}s</span>
         ) : (
-          <button onClick={handleResend} disabled={isVerifying} className="font-semibold text-black hover:underline disabled:opacity-50">
+          <button type="button" onClick={handleResend} disabled={isVerifying} className="font-semibold text-black hover:underline disabled:opacity-50">
             Kirim Ulang
           </button>
         )}

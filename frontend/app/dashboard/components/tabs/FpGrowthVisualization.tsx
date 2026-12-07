@@ -50,7 +50,7 @@ function StepHeader({ step, title, icon: Icon, isOpen, onToggle, badge }: {
   step: number; title: string; icon: React.ElementType; isOpen: boolean; onToggle: () => void; badge?: string;
 }) {
   return (
-    <button onClick={onToggle} className="w-full flex items-center gap-3 p-4 rounded-xl bg-gray-50 hover:bg-gray-100 transition-colors text-left group">
+    <button type="button" aria-expanded={isOpen} onClick={onToggle} className="w-full flex items-center gap-3 p-4 rounded-xl bg-gray-50 hover:bg-gray-100 transition-colors text-left group">
       <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-amber-100 text-amber-700 font-bold text-sm shrink-0">
         {step}
       </div>
@@ -71,7 +71,13 @@ function TreeNode({ node, depth = 0 }: { node: FpTreeNode; depth?: number }) {
     <div className={depth > 0 ? 'ml-4 md:ml-6 border-l-2 border-gray-200 pl-3 md:pl-4' : ''}>
       <div className="flex items-center gap-2 py-1">
         {hasChildren ? (
-          <button onClick={() => setIsExpanded(!isExpanded)} className="shrink-0 w-5 h-5 flex items-center justify-center rounded text-gray-400 hover:text-gray-700 hover:bg-gray-100">
+          <button
+            type="button"
+            aria-label={isExpanded ? `Ciutkan cabang ${node.item}` : `Buka cabang ${node.item}`}
+            aria-expanded={isExpanded}
+            onClick={() => setIsExpanded(!isExpanded)}
+            className="shrink-0 w-5 h-5 flex items-center justify-center rounded text-gray-400 hover:text-gray-700 hover:bg-gray-100"
+          >
             {isExpanded ? <ChevronDown className="h-3 w-3" /> : <ChevronRight className="h-3 w-3" />}
           </button>
         ) : (
@@ -220,8 +226,8 @@ function FpGrowthVisualization({ processData }: Props) {
                       <td className="py-2 px-3 font-bold text-gray-400">T{idx + 1}</td>
                       <td className="py-2 px-3">
                         <div className="flex flex-wrap gap-1">
-                          {txn.original.map((item) => (
-                            <span key={item} className="text-[10px] bg-gray-100 text-gray-600 px-1.5 py-0.5 rounded">{item}</span>
+                          {txn.original.map((item, i) => (
+                            <span key={`${item}-${i}`} className="text-[10px] bg-gray-100 text-gray-600 px-1.5 py-0.5 rounded">{item}</span>
                           ))}
                         </div>
                       </td>
@@ -229,7 +235,7 @@ function FpGrowthVisualization({ processData }: Props) {
                       <td className="py-2 px-3">
                         <div className="flex flex-wrap gap-1">
                           {txn.ordered.map((item, i) => (
-                            <span key={item} className="text-[10px] bg-amber-100 text-amber-800 px-1.5 py-0.5 rounded font-semibold">
+                            <span key={`${item}-${i}`} className="text-[10px] bg-amber-100 text-amber-800 px-1.5 py-0.5 rounded font-semibold">
                               {i > 0 && <span className="text-amber-400 mr-0.5">→ </span>}{item}
                             </span>
                           ))}
@@ -307,7 +313,7 @@ function FpGrowthVisualization({ processData }: Props) {
                             <span className="text-gray-400">Path:</span>
                             <div className="flex flex-wrap items-center gap-1">
                               {pat.path.map((pathItem, pIdx) => (
-                                <React.Fragment key={pathItem}>
+                                <React.Fragment key={`${pathItem}-${pIdx}`}>
                                   {pIdx > 0 && <span className="text-blue-300 font-bold">→</span>}
                                   <span className="bg-blue-50 text-blue-700 px-1.5 py-0.5 rounded font-medium">{pathItem}</span>
                                 </React.Fragment>

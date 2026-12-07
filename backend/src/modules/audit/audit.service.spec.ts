@@ -1,4 +1,4 @@
-import { InternalServerErrorException } from '@nestjs/common';
+import { BadRequestException, InternalServerErrorException } from '@nestjs/common';
 import { Test, TestingModule } from '@nestjs/testing';
 
 import { SupabaseService } from '../../config/supabase.config';
@@ -87,6 +87,43 @@ describe('AuditService', () => {
         }),
       ).resolves.toBeUndefined();
     });
+
+    it('truncates oversized details safely and handles circular references', async () => {
+      const mockInsert = jest.fn().mockResolvedValue({ error: null });
+      mockFrom.mockReturnValue({ insert: mockInsert });
+
+      await service.log({
+        user_id: 'u1',
+        user_email: 'owner@test.com',
+        user_role: 'owner',
+        action: 'update_product',
+        entity_type: 'product',
+        details: { big: 'x'.repeat(10000) },
+      });
+
+      expect(mockInsert).toHaveBeenCalledWith(
+        expect.objectContaining({
+          details: expect.objectContaining({ _truncated: true }),
+        }),
+      );
+
+      const circular: Record<string, unknown> = {};
+      circular.self = circular;
+      await service.log({
+        user_id: 'u1',
+        user_email: 'owner@test.com',
+        user_role: 'owner',
+        action: 'update_product',
+        entity_type: 'product',
+        details: circular,
+      });
+
+      expect(mockInsert).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          details: { _unserializable: true },
+        }),
+      );
+    });
   });
 
   describe('getLogs', () => {
@@ -137,12 +174,19 @@ describe('AuditService', () => {
       expect(res2.limit).toBe(100);
     });
 
-    it('filters by entity_type when provided', async () => {
+    it('filters by normalized entity_type when valid', async () => {
       const chain = mockQueryChain({ data: [], error: null, count: 0 });
 
-      await service.getLogs({ page: 1, limit: 20, entity_type: 'order' });
+      await service.getLogs({ page: 1, limit: 20, entity_type: ' ORDER ' });
 
       expect(chain.eq).toHaveBeenCalledWith('entity_type', 'order');
+    });
+
+    it('throws BadRequestException for invalid entity_type', async () => {
+      await expect(
+        service.getLogs({ page: 1, limit: 20, entity_type: 'invalid_table;drop' }),
+      ).rejects.toThrow(BadRequestException);
+      expect(mockFrom).not.toHaveBeenCalled();
     });
 
     it('throws InternalServerErrorException on Supabase error (never raw object)', async () => {

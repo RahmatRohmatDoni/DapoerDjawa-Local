@@ -2,8 +2,6 @@ import type { Metadata } from 'next';
 import { Inter } from 'next/font/google';
 import './globals.css';
 
-import Script from 'next/script';
-
 import BackToTop from '@/components/layout/BackToTop';
 import CookieConsent from '@/components/layout/CookieConsent';
 import Navbar from '@/components/layout/Navbar';
@@ -26,6 +24,11 @@ export const metadata: Metadata = {
   description: STORE_DESCRIPTION,
   keywords: [STORE_NAME, 'kue kering', 'cookies', 'kue kering Balikpapan', 'hampers kue', 'nastar', 'kastengel', 'putri salju', 'toko kue online', 'kue kering premium', 'UMKM Balikpapan'],
   manifest: '/manifest.webmanifest',
+  alternates: {
+    types: {
+      'application/rss+xml': '/panduan/rss.xml',
+    },
+  },
   robots: { index: true, follow: true },
   openGraph: {
     title: STORE_NAME,
@@ -67,13 +70,6 @@ export default function RootLayout({ children }: Readonly<{ children: React.Reac
             </ConfirmProvider>
           </AuthProvider>
         </QueryProvider>
-        {process.env.NEXT_PUBLIC_CF_BEACON_TOKEN && (
-          <Script
-            src="https://static.cloudflareinsights.com/beacon.min.js"
-            data-cf-beacon={`{"token":"${process.env.NEXT_PUBLIC_CF_BEACON_TOKEN}"}`}
-            strategy="afterInteractive"
-          />
-        )}
       </body>
     </html>
   );

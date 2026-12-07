@@ -7,7 +7,7 @@ import { Loader2, ShoppingCart, Sparkles, TrendingUp } from 'lucide-react';
 import { useQueryClient } from '@tanstack/react-query';
 
 import { supabase } from '@/lib/supabase';
-import { API_URL } from '@/lib/api';
+import { API_URL, fetchWithTimeout, safeJson } from '@/lib/api';
 import { toast } from '@/components/ui/toast';
 import { useCartModal } from '@/components/ui/AddToCartModal';
 
@@ -46,24 +46,38 @@ export default function CartBundlingSuggestion({ cartProductNames, userId }: Car
       return;
     }
 
+    const controller = new AbortController();
+
     const fetchSuggestions = async () => {
       setIsLoading(true);
       try {
-        const res = await fetch(`${API_URL}/analytics/recommendations/batch`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ productNames: cartProductNames }),
-        });
-        const data = await res.json();
-        setSuggestions(data.success && data.recommendations?.length > 0 ? data.recommendations : []);
+        const res = await fetchWithTimeout(
+          `${API_URL}/analytics/recommendations/batch`,
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ productNames: cartProductNames }),
+            signal: controller.signal,
+          },
+          15000,
+        );
+        if (!res.ok) {
+          if (!controller.signal.aborted) setSuggestions([]);
+          return;
+        }
+        const data = await safeJson<{ success?: boolean; recommendations?: BundlingSuggestion[] }>(res);
+        if (!controller.signal.aborted) {
+          setSuggestions(data.success && data.recommendations?.length ? data.recommendations : []);
+        }
       } catch {
-        setSuggestions([]);
+        if (!controller.signal.aborted) setSuggestions([]);
       } finally {
-        setIsLoading(false);
+        if (!controller.signal.aborted) setIsLoading(false);
       }
     };
 
-    fetchSuggestions();
+    void fetchSuggestions();
+    return () => controller.abort();
     // eslint-disable-next-line react-hooks/exhaustive-deps -- stable serialized value used intentionally
   }, [cartProductNamesSerialized]);
 
@@ -197,10 +211,12 @@ export default function CartBundlingSuggestion({ cartProductNames, userId }: Car
             </div>
 
             <button
+              type="button"
               onClick={() => handleAddToCart(suggestion)}
               disabled={addingItemId === suggestion.variantId}
               className="shrink-0 flex h-9 w-9 items-center justify-center rounded-xl bg-amber-500 text-white shadow-sm transition-all hover:bg-amber-600 active:scale-95 disabled:opacity-50"
               title="Tambah ke Keranjang"
+              aria-label={`Tambah ${suggestion.name} ke keranjang`}
             >
               {addingItemId === suggestion.variantId ? (
                 <Loader2 className="h-4 w-4 animate-spin" />

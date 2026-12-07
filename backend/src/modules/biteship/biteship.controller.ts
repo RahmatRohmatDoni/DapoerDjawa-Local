@@ -47,7 +47,7 @@ export class BiteshipController {
       return { success: true, message: 'Webhook endpoint is active' };
     }
 
-    const webhookSecret = this.configService.get<string>('BITESHIP_WEBHOOK_SECRET');
+    const webhookSecret = this.configService.get<string>('BITESHIP_WEBHOOK_SECRET')?.trim();
     let verifiedPayload: BiteshipWebhookPayload = body as BiteshipWebhookPayload;
 
     if (webhookSecret) {

@@ -6,7 +6,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { History, X } from 'lucide-react';
 
 import { supabase } from '@/lib/supabase';
-import { API_URL } from '@/lib/api';
+import { API_URL, fetchWithTimeout, safeJson } from '@/lib/api';
 import { toast } from '@/components/ui/toast';
 import { useConfirm } from '@/components/ui/ConfirmDialog';
 import Breadcrumbs from '@/components/ui/Breadcrumbs';
@@ -125,6 +125,7 @@ export default function CartClient() {
       if (error) throw error;
     },
     onSuccess: () => (queryClient.invalidateQueries({ queryKey: ['cart', userId] }), queryClient.invalidateQueries({ queryKey: ['cartCount'] }), toast.add({ type: 'success', title: 'Keranjang Dikosongkan' })),
+    onError: () => toast.add({ type: 'error', title: 'Gagal Mengosongkan Keranjang', description: 'Silakan coba lagi.' }),
   });
 
   const subtotal = cartItems.reduce((total, item) => total + item.price * item.qty, 0);
@@ -137,17 +138,21 @@ export default function CartClient() {
       const token = sessionData.data.session?.access_token;
       if (!token) throw new Error('Akses tidak sah. Silakan login kembali.');
 
-      const response = await fetch(`${API_URL}/orders/checkout`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${token}`,
+      const response = await fetchWithTimeout(
+        `${API_URL}/orders/checkout`,
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify({ promoCode: promoCode || undefined }),
         },
-        body: JSON.stringify({ promoCode: promoCode || undefined }),
-      });
+        15000,
+      );
 
-      const result = await response.json();
-      if (!response.ok) throw new Error(result.error || result.message || 'Gagal membuat pesanan');
+      const result = await safeJson<{ order_id?: string; error?: string; message?: string }>(response);
+      if (!response.ok || !result.order_id) throw new Error(result.error || result.message || 'Gagal membuat pesanan');
       return result.order_id;
     },
     onSuccess: (newOrderId) => {
@@ -156,7 +161,13 @@ export default function CartClient() {
       toast.add({ type: 'success', title: 'Pesanan Disiapkan', description: 'Mengarahkan ke pembayaran...' });
       router.push(`/checkout?order_id=${newOrderId}`);
     },
-    onError: (error: Error) => toast.add({ type: 'error', title: 'Gagal Memproses Checkout', description: error.message }),
+    onError: (error: Error) => {
+      const description =
+        error.name === 'TimeoutError'
+          ? 'Permintaan melebihi batas waktu. Periksa koneksi internet Anda dan coba lagi.'
+          : error.message;
+      toast.add({ type: 'error', title: 'Gagal Memproses Checkout', description });
+    },
   });
 
   return (
@@ -215,7 +226,16 @@ export default function CartClient() {
           {!isBannerLoading && bannersData.length > 0 && <div className="w-full overflow-hidden rounded-2xl shadow-sm"><HeroCarousel banners={bannersData} compact /></div>}
         </div>
         <div className="w-full lg:w-1/3">
-          <CartSummary subtotal={subtotal} cartCount={cartItems.length} isCartLoading={isCartLoading} onCheckout={(d, p) => checkoutMutation.mutate({ discountAmount: d, promoCode: p })} isCheckoutLoading={checkoutMutation.isPending} />
+          <CartSummary
+            subtotal={subtotal}
+            cartCount={cartItems.length}
+            isCartLoading={isCartLoading}
+            onCheckout={(d, p) => {
+              if (checkoutMutation.isPending) return;
+              checkoutMutation.mutate({ discountAmount: d, promoCode: p });
+            }}
+            isCheckoutLoading={checkoutMutation.isPending}
+          />
         </div>
       </div>
 

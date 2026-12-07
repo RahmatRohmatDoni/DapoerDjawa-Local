@@ -11,12 +11,15 @@ export async function restorePromoUsage(
   supabase: SupabaseClient,
   promoCode: string,
 ): Promise<void> {
+  const normalizedCode = (promoCode || '').trim().toUpperCase();
+  if (!normalizedCode) return;
+
   try {
-    const { error } = await supabase.rpc('decrement_promo_usage', { p_promo_code: promoCode });
+    const { error } = await supabase.rpc('decrement_promo_usage', { p_promo_code: normalizedCode });
     if (error) {
-      logger.error(`Failed to restore promo usage for ${promoCode}: ${error.message}`);
+      logger.error(`Failed to restore promo usage for ${normalizedCode}: ${error.message}`);
     }
   } catch (err) {
-    logger.error(`Failed to restore promo usage for ${promoCode}`, err);
+    logger.error(`Failed to restore promo usage for ${normalizedCode}`, err);
   }
 }

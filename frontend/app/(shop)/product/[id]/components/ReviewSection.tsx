@@ -27,6 +27,7 @@ interface ReviewSectionProps {
   isSubmittingReview: boolean;
   handleSubmitReview: (e: React.FormEvent) => void;
   handleDeleteReview: (id: string) => void;
+  deletingReviewId?: string | null;
   replyingTo: string | null;
   setReplyingTo: (id: string | null) => void;
   replyText: string;
@@ -38,7 +39,7 @@ interface ReviewSectionProps {
 export default function ReviewSection({
   currentUser, product, reviews, reviewVariantId, setReviewVariantId,
   hasReviewedCurrentVariant, newRating, setNewRating, newComment, setNewComment,
-  isSubmittingReview, handleSubmitReview, handleDeleteReview,
+  isSubmittingReview, handleSubmitReview, handleDeleteReview, deletingReviewId,
   replyingTo, setReplyingTo, replyText, setReplyText, handleSubmitReply, isSubmittingReply
 }: ReviewSectionProps) {
   return (
@@ -156,7 +157,14 @@ export default function ReviewSection({
 
                     {isAdmin && (
                       <div className="mt-3 md:mt-4 flex items-center gap-3 md:gap-4">
-                        <button type="button" onClick={() => handleDeleteReview(rev.id)} className="text-xs p-2.5 min-h-[44px] inline-flex items-center font-semibold text-red-500 hover:text-red-700 transition">Hapus Ulasan</button>
+                        <button
+                          type="button"
+                          disabled={deletingReviewId === rev.id}
+                          onClick={() => handleDeleteReview(rev.id)}
+                          className="text-xs p-2.5 min-h-[44px] inline-flex items-center font-semibold text-red-500 hover:text-red-700 transition disabled:opacity-50"
+                        >
+                          {deletingReviewId === rev.id ? 'Menghapus...' : 'Hapus Ulasan'}
+                        </button>
                         <button
                           type="button"
                           disabled={isSubmittingReply}

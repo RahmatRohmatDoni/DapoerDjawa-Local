@@ -2,6 +2,7 @@ import type { Metadata } from 'next';
 import Link from 'next/link';
 
 import { STORE_NAME, STORE_DOMAIN } from '@/lib/store-defaults';
+import { ContentBreadcrumbJsonLd } from '../../_components/ContentBreadcrumbJsonLd';
 
 const pageTitle = 'Panduan Memesan Kue Kering untuk Hajatan dan Acara';
 const pageDescription =
@@ -29,6 +30,7 @@ export const metadata: Metadata = {
 export default function KueKeringUntukHajatanPage() {
   return (
     <article>
+      <ContentBreadcrumbJsonLd name={pageTitle} path="/panduan/kue-kering-untuk-hajatan" />
       <h1 className="mb-4 text-2xl font-bold text-gray-900 md:text-3xl">
         Berapa Banyak Kue Kering yang Dibutuhkan untuk Hajatan?
       </h1>

@@ -10,7 +10,7 @@ import { MapPin, Truck, CheckCircle, Loader2, AlertCircle, Search, Map } from 'l
 
 import { supabase } from '@/lib/supabase';
 import { sanitizeInput } from '@/lib/sanitize';
-import { API_URL } from '@/lib/api';
+import { API_URL, fetchWithTimeout, safeJson } from '@/lib/api';
 import { toast } from '@/components/ui/toast';
 import { Footer } from '@/components/layout/Footer';
 import FormField from './FormField';
@@ -57,6 +57,7 @@ export default function CheckoutClient() {
   const [debouncedKeyword, setDebouncedKeyword] = useState('');
   const [showDropdown, setShowDropdown] = useState(false);
   const [selectedCourierId, setSelectedCourierId] = useState<string | null>(null);
+  const [isSnapOpen, setIsSnapOpen] = useState(false);
   const dropdownRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -224,41 +225,53 @@ export default function CheckoutClient() {
   const packagingWeight = BASE_KARDUS_GR + (BUBBLE_PER_TOPLES_GR * totalToples);
   const totalWeight = baseWeight + packagingWeight;
 
-  const { data: searchResults, isFetching: isSearchingDest } = useQuery({
+  const { data: searchResults, isFetching: isSearchingDest, isError: isSearchDestError } = useQuery({
     queryKey: ['searchDest', debouncedKeyword],
-    queryFn: async () => {
+    queryFn: async ({ signal }) => {
       const { data: { session: areasSession } } = await supabase.auth.getSession();
-      const res = await fetch(`${API_URL}/shipping/areas?search=${encodeURIComponent(debouncedKeyword)}`, {
-        headers: {
-          ...(areasSession?.access_token ? { Authorization: `Bearer ${areasSession.access_token}` } : {}),
+      const res = await fetchWithTimeout(
+        `${API_URL}/shipping/areas?search=${encodeURIComponent(debouncedKeyword)}`,
+        {
+          headers: {
+            ...(areasSession?.access_token ? { Authorization: `Bearer ${areasSession.access_token}` } : {}),
+          },
+          signal,
         },
-      });
-      const result = await res.json();
-      return (result.data as DestinationResult[]) || [];
+        15000,
+      );
+      const result = await safeJson<{ data?: DestinationResult[]; error?: string; message?: string }>(res);
+      if (!res.ok) throw new Error(result.error || result.message || 'Gagal mencari wilayah tujuan.');
+      return result.data || [];
     },
     enabled: debouncedKeyword.length >= 3,
   });
 
-  const { data: dynamicCouriers, isFetching: isLoadingOngkir } = useQuery({
+  const { data: dynamicCouriers, isFetching: isLoadingOngkir, isError: isOngkirError } = useQuery({
     queryKey: ['ongkir', watchDestId, totalWeight, totalLength, totalWidth, totalHeight],
-    queryFn: async () => {
+    queryFn: async ({ signal }) => {
       const { data: { session: ratesSession } } = await supabase.auth.getSession();
-      const res = await fetch(`${API_URL}/shipping/rates`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          ...(ratesSession?.access_token ? { Authorization: `Bearer ${ratesSession.access_token}` } : {}),
+      const res = await fetchWithTimeout(
+        `${API_URL}/shipping/rates`,
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            ...(ratesSession?.access_token ? { Authorization: `Bearer ${ratesSession.access_token}` } : {}),
+          },
+          body: JSON.stringify({
+            destination: watchDestId,
+            weight: totalWeight,
+            length: totalLength,
+            width: totalWidth,
+            height: totalHeight,
+            itemValue: orderData ? Math.max(0, (orderData.subtotal || 0) - (orderData.discount || 0)) : 50000,
+          }),
+          signal,
         },
-        body: JSON.stringify({
-          destination: watchDestId,
-          weight: totalWeight,
-          length: totalLength,
-          width: totalWidth,
-          height: totalHeight,
-          itemValue: orderData ? Math.max(0, (orderData.subtotal || 0) - (orderData.discount || 0)) : 50000,
-        })
-      });
-      const result = await res.json();
+        15000,
+      );
+      const result = await safeJson<{ data?: KomerceCostItem[]; error?: string; message?: string }>(res);
+      if (!res.ok) throw new Error(result.error || result.message || 'Gagal memuat tarif kurir.');
       const courierLogos: Record<string, string> = {
         jne: '/icons/couriers/jne.png',
         sicepat: '/icons/couriers/sicepat.png',
@@ -307,49 +320,86 @@ export default function CheckoutClient() {
       }
       const { data: { session: tokenSession } } = await supabase.auth.getSession();
       const accessToken = tokenSession?.access_token;
-      const finalizeRes = await fetch(`${API_URL}/orders/${orderId}/finalize`, {
-        method: 'PATCH',
-        headers: {
-          'Content-Type': 'application/json',
-          ...(accessToken ? { Authorization: `Bearer ${accessToken}` } : {})
+      const finalizeRes = await fetchWithTimeout(
+        `${API_URL}/orders/${orderId}/finalize`,
+        {
+          method: 'PATCH',
+          headers: {
+            'Content-Type': 'application/json',
+            ...(accessToken ? { Authorization: `Bearer ${accessToken}` } : {}),
+          },
+          body: JSON.stringify({
+            customerName: sanitizeInput(formData.name),
+            customerPhone: formData.phone,
+            shippingAddress: sanitizeInput(formData.street),
+            shippingCity: sanitizeInput(formData.destinationLabel),
+            shippingPostalCode: formData.postalCode,
+            shippingCourier: formData.courierName,
+            shippingCost: formData.courierPrice,
+            shippingAreaId: formData.destinationId,
+            customerNote: formData.customerNote ? sanitizeInput(formData.customerNote) : undefined,
+          }),
         },
-        body: JSON.stringify({
-          customerName: sanitizeInput(formData.name),
-          customerPhone: formData.phone,
-          shippingAddress: sanitizeInput(formData.street),
-          shippingCity: sanitizeInput(formData.destinationLabel),
-          shippingPostalCode: formData.postalCode,
-          shippingCourier: formData.courierName,
-          shippingCost: formData.courierPrice,
-          shippingAreaId: formData.destinationId,
-          customerNote: formData.customerNote ? sanitizeInput(formData.customerNote) : undefined,
-        })
-      });
+        15000,
+      );
       if (!finalizeRes.ok) {
-        const finalizeErr = await finalizeRes.json();
+        const finalizeErr = await safeJson<{ error?: string; message?: string }>(finalizeRes);
         throw new Error(finalizeErr.error || finalizeErr.message || 'Gagal memproses pesanan di server.');
       }
-      const response = await fetch(`${API_URL}/payment/tokenize`, {
-        method: 'POST', headers: { 'Content-Type': 'application/json', ...(tokenSession?.access_token ? { Authorization: `Bearer ${tokenSession.access_token}` } : {}) },
-        body: JSON.stringify({ order_id: orderData?.id }),
-      });
-      const result = await response.json();
-      if (!response.ok) throw new Error(result.error || 'Gagal mendapatkan token pembayaran');
+      const response = await fetchWithTimeout(
+        `${API_URL}/payment/tokenize`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', ...(accessToken ? { Authorization: `Bearer ${accessToken}` } : {}) },
+          body: JSON.stringify({ order_id: orderData?.id }),
+        },
+        15000,
+      );
+      const result = await safeJson<{ token?: string; error?: string; message?: string }>(response);
+      if (!response.ok || !result.token) throw new Error(result.error || result.message || 'Gagal mendapatkan token pembayaran');
       return result.token;
     },
     onSuccess: (snapToken: string) => {
       if (window.snap) {
+        setIsSnapOpen(true);
         window.snap.pay(snapToken, {
-          onSuccess: async () => { toast.add({ type: 'success', title: 'Pembayaran Berhasil!' }); await queryClient.invalidateQueries({ queryKey: ['orderHistory'] }); router.push(`/order-success?order_id=${orderId}`); },
-          onPending: async () => { toast.add({ type: 'success', title: 'Menunggu Pembayaran' }); await queryClient.invalidateQueries({ queryKey: ['orderHistory'] }); router.push(`/order-success?order_id=${orderId}&status=pending`); },
-          onError: () => toast.add({ type: 'error', title: 'Pembayaran Gagal' }),
-          onClose: () => toast.add({ type: 'error', title: 'Pembayaran Dibatalkan' }),
+          onSuccess: async () => {
+            setIsSnapOpen(false);
+            toast.add({ type: 'success', title: 'Pembayaran Berhasil!' });
+            await queryClient.invalidateQueries({ queryKey: ['orderHistory'] });
+            router.push(`/order-success?order_id=${orderId}`);
+          },
+          onPending: async () => {
+            setIsSnapOpen(false);
+            toast.add({ type: 'success', title: 'Menunggu Pembayaran' });
+            await queryClient.invalidateQueries({ queryKey: ['orderHistory'] });
+            router.push(`/order-success?order_id=${orderId}&status=pending`);
+          },
+          onError: () => {
+            setIsSnapOpen(false);
+            toast.add({ type: 'error', title: 'Pembayaran Gagal', description: 'Silakan coba lagi atau lanjutkan dari Riwayat Pesanan.' });
+          },
+          onClose: () => {
+            setIsSnapOpen(false);
+            void queryClient.invalidateQueries({ queryKey: ['orderHistory'] });
+            toast.add({
+              type: 'info',
+              title: 'Pembayaran Belum Selesai',
+              description: 'Pesanan Anda tersimpan. Anda dapat melanjutkan pembayaran dari halaman Riwayat Pesanan.',
+            });
+          },
         });
       } else {
         toast.add({ type: 'error', title: 'Midtrans belum dimuat.' });
       }
     },
-    onError: (error: Error) => toast.add({ type: 'error', title: 'Gagal Memproses', description: error.message }),
+    onError: (error: Error) => {
+      const description =
+        error.name === 'TimeoutError'
+          ? 'Permintaan melebihi batas waktu. Periksa koneksi internet dan coba lagi.'
+          : error.message;
+      toast.add({ type: 'error', title: 'Gagal Memproses', description });
+    },
   });
 
   if (!orderId) {
@@ -386,7 +436,14 @@ export default function CheckoutClient() {
 
       <div className="flex flex-col lg:flex-row gap-6 md:gap-10">
         <div className="w-full lg:w-[65%] space-y-6 md:space-y-8">
-          <form id="checkout-form" onSubmit={handleSubmit((data) => paymentMutation.mutate(data))} className="bg-white p-5 md:p-8 rounded-2xl shadow-sm border border-gray-100 overflow-visible">
+          <form
+            id="checkout-form"
+            onSubmit={handleSubmit((data) => {
+              if (paymentMutation.isPending || isSnapOpen) return;
+              paymentMutation.mutate(data);
+            })}
+            className="bg-white p-5 md:p-8 rounded-2xl shadow-sm border border-gray-100 overflow-visible"
+          >
             {savedAddresses.length > 0 && (
               <div className="mb-6 pb-6 border-b border-gray-100">
                 <p className="text-xs font-bold uppercase tracking-wider text-gray-400 mb-3">Pilih Alamat Tersimpan</p>
@@ -441,6 +498,8 @@ export default function CheckoutClient() {
                   <ul className="absolute z-50 w-full mt-2 bg-white border border-gray-200 rounded-xl shadow-xl max-h-48 overflow-y-auto">
                     {isSearchingDest ? (
                       <li className="px-4 py-8 text-center text-sm text-gray-500 flex flex-col items-center gap-2"><Loader2 className="w-6 h-6 animate-spin text-gray-400" /> Mencari wilayah...</li>
+                    ) : isSearchDestError ? (
+                      <li className="px-4 py-4 text-center text-sm text-red-500">Gagal memuat wilayah. Silakan coba lagi.</li>
                     ) : searchResults?.length ? (
                       searchResults.map((res) => (
                         <li key={res.id} onClick={() => handleSelectDestination(res)} className="px-4 py-3 hover:bg-gray-50 cursor-pointer border-b border-gray-100 text-sm flex items-center gap-3">
@@ -489,6 +548,8 @@ export default function CheckoutClient() {
                   </button>
                 ))}
               </div>
+            ) : isOngkirError ? (
+              <div className="p-4 bg-red-50 text-red-600 rounded-xl text-sm font-medium border border-red-100 text-center">Gagal memuat tarif kurir. Periksa koneksi Anda dan coba pilih kembali tujuan.</div>
             ) : (
               <div className="p-4 bg-red-50 text-red-600 rounded-xl text-sm font-medium border border-red-100 text-center">Maaf, tidak ada layanan kurir yang tersedia.</div>
             )}
@@ -531,8 +592,8 @@ export default function CheckoutClient() {
             <p className="text-xs text-gray-600 text-center mb-4 leading-relaxed px-1 md:px-2">
               Dengan melakukan pembayaran, Anda menyetujui <Link href="/terms-conditions" className="text-gray-800 font-semibold hover:underline">Syarat &amp; Ketentuan</Link>.
             </p>
-            <button type="submit" form="checkout-form" disabled={!isValid || !selectedCourierId || paymentMutation.isPending} className="w-full flex items-center justify-center gap-2.5 bg-black text-white font-bold py-3.5 rounded-xl hover:bg-gray-800 transition shadow-md disabled:bg-gray-300 disabled:cursor-not-allowed">
-              {paymentMutation.isPending ? <><Loader2 className="w-5 h-5 animate-spin" /> Memproses...</> : <><CheckCircle className="w-5 h-5" /> Bayar Sekarang</>}
+            <button type="submit" form="checkout-form" disabled={!isValid || !selectedCourierId || paymentMutation.isPending || isSnapOpen} className="w-full flex items-center justify-center gap-2.5 bg-black text-white font-bold py-3.5 rounded-xl hover:bg-gray-800 transition shadow-md disabled:bg-gray-300 disabled:cursor-not-allowed">
+              {paymentMutation.isPending || isSnapOpen ? <><Loader2 className="w-5 h-5 animate-spin" /> Memproses...</> : <><CheckCircle className="w-5 h-5" /> Bayar Sekarang</>}
             </button>
           </div>
         </div>

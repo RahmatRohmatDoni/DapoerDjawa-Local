@@ -5,7 +5,7 @@ import { CheckCircle, Loader2, MapPin, Pencil, Plus, Search, Star, Trash2 } from
 
 import { supabase } from '@/lib/supabase';
 import { sanitizeInput } from '@/lib/sanitize';
-import { API_URL } from '@/lib/api';
+import { API_URL, fetchWithTimeout, safeJson } from '@/lib/api';
 import { toast } from '@/components/ui/toast';
 import { useConfirm } from '@/components/ui/ConfirmDialog';
 import { Button } from '@/components/ui/button';
@@ -44,6 +44,8 @@ export default function AddressBook() {
   const [editingId, setEditingId] = useState<string | null>(null);
   const [form, setForm] = useState<FormData>(emptyForm);
   const [isSaving, setIsSaving] = useState(false);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [settingDefaultId, setSettingDefaultId] = useState<string | null>(null);
   const [userId, setUserId] = useState<string | null>(null);
 
   // Destination area search state
@@ -81,22 +83,31 @@ export default function AddressBook() {
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect -- clearing results on short input
     if (debouncedDestKeyword.length < 3) { setDestResults([]); return; }
+    const controller = new AbortController();
     const searchAreas = async () => {
       setIsSearchingDest(true);
       try {
         const { data: { session } } = await supabase.auth.getSession();
-        const res = await fetch(`${API_URL}/shipping/areas?search=${encodeURIComponent(debouncedDestKeyword)}`, {
-          headers: { ...(session?.access_token ? { Authorization: `Bearer ${session.access_token}` } : {}) },
-        });
-        const result = await res.json();
-        setDestResults((result.data as DestinationResult[]) || []);
+        const res = await fetchWithTimeout(
+          `${API_URL}/shipping/areas?search=${encodeURIComponent(debouncedDestKeyword)}`,
+          {
+            headers: { ...(session?.access_token ? { Authorization: `Bearer ${session.access_token}` } : {}) },
+            signal: controller.signal,
+          },
+          15000,
+        );
+        const result = await safeJson<{ data?: DestinationResult[] }>(res);
+        if (!controller.signal.aborted) {
+          setDestResults(res.ok && result.data ? result.data : []);
+        }
       } catch {
-        setDestResults([]);
+        if (!controller.signal.aborted) setDestResults([]);
       } finally {
-        setIsSearchingDest(false);
+        if (!controller.signal.aborted) setIsSearchingDest(false);
       }
     };
-    searchAreas();
+    void searchAreas();
+    return () => controller.abort();
   }, [debouncedDestKeyword]);
 
   // Click outside to close dropdown
@@ -147,7 +158,7 @@ export default function AddressBook() {
   };
 
   const handleSave = async () => {
-    if (!userId) return;
+    if (!userId || isSaving) return;
     if (!form.recipient_name.trim() || !form.phone.trim() || !form.street.trim() || !form.postal_code.trim() || !form.destination_label.trim() || !form.destination_id.trim()) {
       toast.add({ type: 'error', title: 'Semua kolom wajib diisi (termasuk kecamatan tujuan)' });
       return;
@@ -191,6 +202,7 @@ export default function AddressBook() {
   };
 
   const handleDelete = async (id: string) => {
+    if (!userId || deletingId) return;
     const confirmed = await confirm({
       title: 'Hapus Alamat?',
       description: 'Alamat yang dihapus tidak dapat dikembalikan.',
@@ -198,25 +210,31 @@ export default function AddressBook() {
       variant: 'danger',
     });
     if (!confirmed) return;
-    const deletedAddr = addresses.find((a) => a.id === id);
-    const { error } = await supabase.from('addresses').delete().eq('id', id).eq('user_id', userId!);
-    if (error) {
-      toast.add({ type: 'error', title: 'Gagal menghapus alamat' });
-      return;
-    }
-    // Auto-promote first remaining address if the deleted one was default
-    if (deletedAddr?.is_default) {
-      const remaining = addresses.filter((a) => a.id !== id);
-      if (remaining.length > 0) {
-        await supabase.from('addresses').update({ is_default: true }).eq('id', remaining[0].id).eq('user_id', userId!);
+    setDeletingId(id);
+    try {
+      const deletedAddr = addresses.find((a) => a.id === id);
+      const { error } = await supabase.from('addresses').delete().eq('id', id).eq('user_id', userId);
+      if (error) {
+        toast.add({ type: 'error', title: 'Gagal menghapus alamat' });
+        return;
       }
+      // Auto-promote first remaining address if the deleted one was default
+      if (deletedAddr?.is_default) {
+        const remaining = addresses.filter((a) => a.id !== id);
+        if (remaining.length > 0) {
+          await supabase.from('addresses').update({ is_default: true }).eq('id', remaining[0].id).eq('user_id', userId);
+        }
+      }
+      toast.add({ type: 'success', title: 'Alamat dihapus' });
+      await loadAddresses();
+    } finally {
+      setDeletingId(null);
     }
-    toast.add({ type: 'success', title: 'Alamat dihapus' });
-    await loadAddresses();
   };
 
   const handleSetDefault = async (id: string) => {
-    if (!userId) return;
+    if (!userId || settingDefaultId) return;
+    setSettingDefaultId(id);
     try {
       const { error } = await supabase.rpc('swap_default_address', { p_user_id: userId, p_address_id: id });
       if (error) {
@@ -226,10 +244,12 @@ export default function AddressBook() {
         if (setErr) throw setErr;
       }
       toast.add({ type: 'success', title: 'Alamat utama diperbarui' });
+      await loadAddresses();
     } catch {
       toast.add({ type: 'error', title: 'Gagal mengubah alamat utama' });
+    } finally {
+      setSettingDefaultId(null);
     }
-    await loadAddresses();
   };
 
   if (isLoading) {
@@ -263,7 +283,7 @@ export default function AddressBook() {
             <label className="text-xs font-semibold text-gray-500">Label Alamat</label>
             <div className="flex gap-2 mt-1">
               {['Rumah', 'Kantor', 'Lainnya'].map((l) => (
-                <button key={l} onClick={() => setForm({ ...form, label: l })} className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition ${form.label === l ? 'bg-black text-white' : 'bg-white border border-gray-300 text-gray-700 hover:bg-gray-100'}`}>
+                <button key={l} type="button" onClick={() => setForm({ ...form, label: l })} className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition ${form.label === l ? 'bg-black text-white' : 'bg-white border border-gray-300 text-gray-700 hover:bg-gray-100'}`}>
                   {l}
                 </button>
               ))}
@@ -359,14 +379,34 @@ export default function AddressBook() {
                 </div>
                 <div className="flex items-center gap-1">
                   {!addr.is_default && (
-                    <button onClick={() => handleSetDefault(addr.id)} className="rounded-md p-2 text-gray-400 hover:bg-gray-100 hover:text-amber-600" title="Jadikan alamat utama">
+                    <button
+                      type="button"
+                      disabled={settingDefaultId === addr.id}
+                      onClick={() => handleSetDefault(addr.id)}
+                      className="rounded-md p-2 text-gray-400 hover:bg-gray-100 hover:text-amber-600 disabled:opacity-50"
+                      title="Jadikan alamat utama"
+                      aria-label={`Jadikan ${addr.label} sebagai alamat utama`}
+                    >
                       <Star className="h-3.5 w-3.5" />
                     </button>
                   )}
-                  <button onClick={() => handleEdit(addr)} className="rounded-md p-2 text-gray-400 hover:bg-gray-100 hover:text-gray-600">
+                  <button
+                    type="button"
+                    onClick={() => handleEdit(addr)}
+                    className="rounded-md p-2 text-gray-400 hover:bg-gray-100 hover:text-gray-600"
+                    title="Edit alamat"
+                    aria-label={`Edit alamat ${addr.label}`}
+                  >
                     <Pencil className="h-3.5 w-3.5" />
                   </button>
-                  <button onClick={() => handleDelete(addr.id)} className="rounded-md p-2 text-gray-400 hover:bg-red-50 hover:text-red-500">
+                  <button
+                    type="button"
+                    disabled={deletingId === addr.id}
+                    onClick={() => handleDelete(addr.id)}
+                    className="rounded-md p-2 text-gray-400 hover:bg-red-50 hover:text-red-500 disabled:opacity-50"
+                    title="Hapus alamat"
+                    aria-label={`Hapus alamat ${addr.label}`}
+                  >
                     <Trash2 className="h-3.5 w-3.5" />
                   </button>
                 </div>

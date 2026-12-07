@@ -50,10 +50,11 @@ export class PaymentService {
    */
   async cancelMidtransTransaction(orderId: string): Promise<void> {
     const serverKey = this.configService.get<string>('MIDTRANS_SERVER_KEY');
-    if (!serverKey) return;
+    const trimmedOrderId = typeof orderId === 'string' ? orderId.trim() : '';
+    if (!serverKey || !trimmedOrderId) return;
 
     try {
-      const res = await fetch(`${this.getMidtransCoreApiBaseUrl()}/${encodeURIComponent(orderId)}/cancel`, {
+      const res = await fetch(`${this.getMidtransCoreApiBaseUrl()}/${encodeURIComponent(trimmedOrderId)}/cancel`, {
         method: 'POST',
         headers: {
           Accept: 'application/json',
@@ -94,6 +95,11 @@ export class PaymentService {
     const grossAmount = Math.round(Number(order.grand_total));
     if (!grossAmount || grossAmount <= 0) throw new BadRequestException('Total order tidak valid');
 
+    const rawFrontendUrl = this.configService.get<string>('FRONTEND_URL', 'https://www.dapoerdjawa.my.id');
+    const primaryFrontendUrl =
+      rawFrontendUrl.split(',').map((u) => u.trim()).find(Boolean)?.replace(/\/+$/, '') ||
+      'https://www.dapoerdjawa.my.id';
+
     const requestSnapToken = async (midtransOrderId: string) => {
       let response: Response;
       try {
@@ -111,34 +117,46 @@ export class PaymentService {
               phone: order.customer_phone ? String(order.customer_phone) : undefined,
             },
             callbacks: {
-              finish: `${this.configService.get<string>('FRONTEND_URL', 'https://www.dapoerdjawa.my.id')}/order-success?order_id=${orderId}`,
+              finish: `${primaryFrontendUrl}/order-success?order_id=${encodeURIComponent(orderId)}`,
             },
           }),
           signal: AbortSignal.timeout(15000),
         });
       } catch (err) {
-        if (err instanceof DOMException && err.name === 'AbortError') {
+        if (err instanceof DOMException && (err.name === 'AbortError' || err.name === 'TimeoutError')) {
           throw new BadGatewayException('Layanan pembayaran tidak merespons, coba lagi nanti');
         }
         throw new BadGatewayException('Gagal menghubungi layanan pembayaran');
       }
 
-      const data = (await response.json()) as MidtransSnapResponse;
-      return { ok: response.ok, data };
+      const data = (await response.json().catch(() => null)) as MidtransSnapResponse | null;
+      if (!data) {
+        this.logger.error(`Midtrans returned non-JSON response (HTTP ${response.status}) for order ${midtransOrderId}`);
+        throw new BadGatewayException('Layanan pembayaran mengembalikan respons tidak valid');
+      }
+      return { ok: response.ok, status: response.status, data };
     };
 
-    let { ok, data } = await requestSnapToken(String(orderId));
+    let { ok, status, data } = await requestSnapToken(String(orderId));
     if (!ok) {
       const errMsg = data.error_messages?.[0] || '';
       if (/already been used|sudah digunakan/i.test(errMsg)) {
         const retryOrderId = `${orderId}-${Date.now().toString(36)}`;
-        ({ ok, data } = await requestSnapToken(retryOrderId));
+        ({ ok, status, data } = await requestSnapToken(retryOrderId));
       }
     }
 
     if (!ok) {
-      this.logger.error('Midtrans API Error:', data.error_messages?.[0] || data);
+      this.logger.error(`Midtrans API Error (HTTP ${status}):`, data.error_messages?.[0] || data);
+      if (status >= 500) {
+        throw new BadGatewayException('Layanan pembayaran sedang bermasalah, coba lagi nanti');
+      }
       throw new BadRequestException('Gagal membuat transaksi');
+    }
+
+    if (!data.token) {
+      this.logger.error('Midtrans API returned ok without token:', data);
+      throw new BadGatewayException('Token pembayaran tidak diterima dari layanan pembayaran');
     }
 
     return { token: data.token };
@@ -174,10 +192,14 @@ export class PaymentService {
       throw new ForbiddenException('Signature tidak valid');
     }
 
-    const rawOrderId = String(order_id);
-    const dbOrderId = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}-/i.test(rawOrderId)
-      ? rawOrderId.slice(0, 36)
-      : rawOrderId;
+    const rawOrderId = String(order_id).trim();
+    const uuidMatch = /^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:-[a-z0-9]+)?$/i.exec(rawOrderId);
+    const dbOrderId = uuidMatch ? uuidMatch[1] : rawOrderId;
+
+    const parsedWebhookAmount = Number(gross_amount);
+    if (!Number.isFinite(parsedWebhookAmount) || parsedWebhookAmount <= 0) {
+      throw new BadRequestException('Jumlah pembayaran tidak valid');
+    }
 
     const { data: existingOrder, error: fetchError } = await supabase
       .from('orders')
@@ -188,8 +210,8 @@ export class PaymentService {
     if (fetchError || !existingOrder) throw new NotFoundException({ error: 'Order tidak ditemukan', order_id: dbOrderId });
 
     const dbGrandTotal = Math.round(Number(existingOrder.grand_total));
-    const webhookAmount = Math.round(Number(gross_amount));
-    if (dbGrandTotal !== webhookAmount) {
+    const webhookAmount = Math.round(parsedWebhookAmount);
+    if (!Number.isFinite(dbGrandTotal) || dbGrandTotal <= 0 || dbGrandTotal !== webhookAmount) {
       this.logger.warn(`Amount mismatch! DB: ${dbGrandTotal}, Webhook: ${webhookAmount}, Order: ${order_id}`);
       throw new ForbiddenException('Jumlah pembayaran tidak sesuai dengan order');
     }
@@ -197,7 +219,7 @@ export class PaymentService {
     const paymentMethod = resolvePaymentMethod(payment_type, va_numbers);
     const orderStatus = resolveOrderStatus(transaction_status, fraud_status ?? '');
 
-    // Allow refund/cancel transitions from paid/shipped states
+    // Skip already-terminal orders
     const isAlreadyFinal = (PAYMENT_TERMINAL_STATUSES as readonly string[]).includes(existingOrder.status);
     if (isAlreadyFinal) {
       return { success: true, message: 'Order sudah diproses sebelumnya', order_id: dbOrderId, status: existingOrder.status };
@@ -233,13 +255,20 @@ export class PaymentService {
         .select('variant_id, qty')
         .eq('order_id', dbOrderId);
       if (items?.length) {
-        for (const item of items.filter((i) => i.variant_id && i.qty)) {
-          const { error: restoreErr } = await supabase.rpc('restore_stock', {
-            p_variant_id: item.variant_id,
-            p_qty: Number(item.qty),
-          });
-          if (restoreErr) {
-            this.logger.error(`Failed to restore stock for variant ${item.variant_id} on payment ${orderStatus}: ${restoreErr.message}`);
+        for (const item of items) {
+          if (!item.variant_id || !item.qty) continue;
+          try {
+            const { error: restoreErr } = await supabase.rpc('restore_stock', {
+              p_variant_id: item.variant_id,
+              p_qty: Number(item.qty),
+            });
+            if (restoreErr) {
+              this.logger.error(`Failed to restore stock for variant ${item.variant_id} on payment ${orderStatus}: ${restoreErr.message}`);
+            }
+          } catch (err) {
+            this.logger.error(
+              `Exception restoring stock for variant ${item.variant_id} on payment ${orderStatus}: ${err instanceof Error ? err.message : String(err)}`,
+            );
           }
         }
         this.logger.log(`Stock restored for ${orderStatus} payment order ${dbOrderId}`);
@@ -251,9 +280,10 @@ export class PaymentService {
         .select('promo_code, discount')
         .eq('id', dbOrderId)
         .single();
-      if (orderData?.promo_code && Number(orderData.discount) > 0) {
-        await restorePromoUsage(supabase, orderData.promo_code);
-        this.logger.log(`Promo usage restored for code ${orderData.promo_code} on payment ${orderStatus} (order ${dbOrderId})`);
+      const normalizedPromo = typeof orderData?.promo_code === 'string' ? orderData.promo_code.trim().toUpperCase() : '';
+      if (normalizedPromo && Number(orderData?.discount) > 0) {
+        await restorePromoUsage(supabase, normalizedPromo);
+        this.logger.log(`Promo usage restored for code ${normalizedPromo} on payment ${orderStatus} (order ${dbOrderId})`);
       }
     }
 

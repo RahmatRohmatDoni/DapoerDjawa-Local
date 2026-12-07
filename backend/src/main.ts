@@ -13,6 +13,8 @@ import { HttpExceptionFilter } from './common/filters/http-exception.filter';
 async function bootstrap() {
   const app = await NestFactory.create<NestExpressApplication>(AppModule, { rawBody: true });
   app.set('trust proxy', 1);
+  app.useBodyParser('json', { limit: '1mb' });
+  app.useBodyParser('urlencoded', { limit: '1mb', extended: true });
   const cfg = app.get(ConfigService);
   app.use(compression());
   app.use(helmet({
@@ -52,7 +54,7 @@ async function bootstrap() {
   }
 
   app.enableShutdownHooks();
-  const port = cfg.get<number>('PORT') ?? 3001;
+  const port = Number(cfg.get<string>('PORT')) || 3001;
   await app.listen(port);
 }
 

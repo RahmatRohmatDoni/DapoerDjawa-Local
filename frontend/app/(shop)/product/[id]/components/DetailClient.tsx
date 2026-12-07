@@ -42,6 +42,7 @@ export default function DetailClient({ product, initialReviews, fpGrowthProducts
   const [replyingTo, setReplyingTo] = useState<string | null>(null);
   const [replyText, setReplyText] = useState('');
   const [isSubmittingReply, setIsSubmittingReply] = useState(false);
+  const [deletingReviewId, setDeletingReviewId] = useState<string | null>(null);
 
   useEffect(() => {
     const checkAuth = async () => {
@@ -65,6 +66,7 @@ export default function DetailClient({ product, initialReviews, fpGrowthProducts
   }, []);
 
   const handleAddToCart = async () => {
+    if (isAddingToCart) return;
     if (qty === 0) return toast.add({ type: 'error', title: 'Tentukan jumlah barang dulu ya' });
     if (!selectedVariant) return toast.add({ type: 'error', title: 'Silakan pilih varian produk' });
 
@@ -135,7 +137,7 @@ export default function DetailClient({ product, initialReviews, fpGrowthProducts
 
   const handleSubmitReview = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!currentUser || !reviewVariantId || !newComment.trim()) return;
+    if (isSubmittingReview || !currentUser || !reviewVariantId || !newComment.trim()) return;
 
     setIsSubmittingReview(true);
     try {
@@ -171,6 +173,7 @@ export default function DetailClient({ product, initialReviews, fpGrowthProducts
   };
 
   const handleSubmitReply = async (reviewId: string) => {
+    if (isSubmittingReply) return;
     const text = replyText.trim();
     if (!text) return;
     if (!currentUser) return toast.add({ type: 'error', title: 'Silakan login terlebih dahulu' });
@@ -197,6 +200,7 @@ export default function DetailClient({ product, initialReviews, fpGrowthProducts
   };
 
   const handleDeleteReview = async (reviewId: string) => {
+    if (deletingReviewId) return;
     const confirmed = await confirm({
       title: 'Hapus Ulasan?',
       description: 'Tindakan ini tidak bisa dibatalkan.',
@@ -205,6 +209,7 @@ export default function DetailClient({ product, initialReviews, fpGrowthProducts
     });
     if (!confirmed) return;
 
+    setDeletingReviewId(reviewId);
     try {
       // Ownership check: admin/owner can delete any, customer can only delete own
       let query = supabase.from('reviews').delete().eq('id', reviewId);
@@ -220,6 +225,8 @@ export default function DetailClient({ product, initialReviews, fpGrowthProducts
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Gagal menghapus ulasan.';
       toast.add({ type: 'error', title: message });
+    } finally {
+      setDeletingReviewId(null);
     }
   };
 
@@ -264,6 +271,7 @@ export default function DetailClient({ product, initialReviews, fpGrowthProducts
         isSubmittingReview={isSubmittingReview}
         handleSubmitReview={handleSubmitReview}
         handleDeleteReview={handleDeleteReview}
+        deletingReviewId={deletingReviewId}
         replyingTo={replyingTo}
         setReplyingTo={setReplyingTo}
         replyText={replyText}

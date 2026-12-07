@@ -99,12 +99,13 @@ export function ConfirmProvider({ children }: { children: React.ReactNode }) {
                   <p id="confirm-desc" className="mt-1.5 text-sm text-gray-500 leading-relaxed">{state.description}</p>
                 )}
               </div>
-              <button onClick={() => handleClose(false)} className="shrink-0 rounded-lg p-2 text-gray-400 hover:bg-gray-100 hover:text-gray-600 transition">
+              <button type="button" onClick={() => handleClose(false)} aria-label="Tutup dialog" className="shrink-0 rounded-lg p-2 text-gray-400 hover:bg-gray-100 hover:text-gray-600 transition">
                 <X className="h-4 w-4" />
               </button>
             </div>
             <div className="mt-5 flex gap-2.5 justify-end">
               <button
+                type="button"
                 ref={cancelBtnRef}
                 onClick={() => handleClose(false)}
                 className="rounded-xl px-4 py-2.5 text-sm font-semibold text-gray-700 bg-gray-100 hover:bg-gray-200 transition active:scale-[0.98]"
@@ -112,6 +113,7 @@ export function ConfirmProvider({ children }: { children: React.ReactNode }) {
                 {state.cancelLabel || 'Batal'}
               </button>
               <button
+                type="button"
                 onClick={() => handleClose(true)}
                 className={`rounded-xl px-4 py-2.5 text-sm font-bold text-white transition active:scale-[0.98] ${
                   state.variant === 'danger'

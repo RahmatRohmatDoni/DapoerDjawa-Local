@@ -42,6 +42,27 @@ const nextConfig: NextConfig = {
       ? 'https://app.sandbox.midtrans.com https://snap-assets.sandbox.midtrans.com'
       : '';
 
+    const supabaseImgOrigins = new Set<string>(['https://venfarpomhxvaaimvoqc.supabase.co']);
+    const supabaseConnectOrigins = new Set<string>([
+      'https://venfarpomhxvaaimvoqc.supabase.co',
+      'wss://venfarpomhxvaaimvoqc.supabase.co',
+    ]);
+    if (process.env.NEXT_PUBLIC_SUPABASE_URL) {
+      try {
+        const supaUrl = new URL(process.env.NEXT_PUBLIC_SUPABASE_URL);
+        if (supaUrl.protocol === 'https:' || supaUrl.protocol === 'http:') {
+          supabaseImgOrigins.add(supaUrl.origin);
+          supabaseConnectOrigins.add(supaUrl.origin);
+          const wsProtocol = supaUrl.protocol === 'https:' ? 'wss:' : 'ws:';
+          supabaseConnectOrigins.add(`${wsProtocol}//${supaUrl.host}`);
+        }
+      } catch {
+        // Ignore malformed NEXT_PUBLIC_SUPABASE_URL
+      }
+    }
+    const supabaseImgSrc = Array.from(supabaseImgOrigins).join(' ');
+    const supabaseConnectSrc = Array.from(supabaseConnectOrigins).join(' ');
+
     const extraConnectOrigins = new Set<string>();
     if (isDev) {
       extraConnectOrigins.add('http://localhost:3001');
@@ -70,8 +91,8 @@ const nextConfig: NextConfig = {
               `script-src-elem 'self' 'unsafe-inline' ${isDev ? "'unsafe-eval' " : ''}https://app.midtrans.com https://snap-assets.midtrans.com ${midtransSandboxScripts} https://*.google.com https://static.cloudflareinsights.com`.replace(/\s+/g, ' ').trim(),
               `style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://snap-assets.midtrans.com ${midtransSandboxAssets}`.replace(/\s+/g, ' ').trim(),
               `font-src 'self' https://fonts.gstatic.com https://snap-assets.midtrans.com ${midtransSandboxAssets}`.replace(/\s+/g, ' ').trim(),
-              `img-src 'self' data: blob: https://venfarpomhxvaaimvoqc.supabase.co https://lh3.googleusercontent.com https://snap-assets.midtrans.com ${midtransSandboxAssets}`.replace(/\s+/g, ' ').trim(),
-              `connect-src 'self' https://venfarpomhxvaaimvoqc.supabase.co wss://venfarpomhxvaaimvoqc.supabase.co https://dapoerdjawa.onrender.com ${extraConnectSrc} https://app.midtrans.com https://api.midtrans.com ${midtransSandboxConnect} https://*.google.com https://static.cloudflareinsights.com https://cloudflareinsights.com`.replace(/\s+/g, ' ').trim(),
+              `img-src 'self' data: blob: ${supabaseImgSrc} https://lh3.googleusercontent.com https://snap-assets.midtrans.com ${midtransSandboxAssets}`.replace(/\s+/g, ' ').trim(),
+              `connect-src 'self' ${supabaseConnectSrc} https://dapoerdjawa.onrender.com ${extraConnectSrc} https://app.midtrans.com https://api.midtrans.com ${midtransSandboxConnect} https://*.google.com https://static.cloudflareinsights.com https://cloudflareinsights.com`.replace(/\s+/g, ' ').trim(),
               `frame-src 'self' https://app.midtrans.com ${midtransSandboxFrames}`.replace(/\s+/g, ' ').trim(),
               `object-src 'none'`,
               `base-uri 'self'`,

@@ -527,6 +527,17 @@ describe('BiteshipService', () => {
       ).rejects.toThrow(ForbiddenException);
       expect(global.fetch).not.toHaveBeenCalled();
     });
+
+    it('should reject path-traversal or malformed order_id in verifyWebhookViaApi without hitting DB or API', async () => {
+      for (const badId of ['../secret', 'BS/123', 'BS?x=1', 'BS#frag', 'a'.repeat(101)]) {
+        mockFrom.mockClear();
+        await expect(
+          service.verifyWebhookViaApi({ order_id: badId, status: 'delivered' }),
+        ).rejects.toThrow(ForbiddenException);
+        expect(mockFrom).not.toHaveBeenCalled();
+        expect(global.fetch).not.toHaveBeenCalled();
+      }
+    });
   });
 
   // ───── trackPackage ─────
@@ -587,7 +598,7 @@ describe('BiteshipService', () => {
         return {
           select: jest.fn().mockReturnValue({
             eq: jest.fn().mockReturnValue({
-              single: jest.fn().mockResolvedValue({ data: { role: 'user' }, error: null }),
+              maybeSingle: jest.fn().mockResolvedValue({ data: { role: 'user' }, error: null }),
             }),
           }),
         };
@@ -614,7 +625,7 @@ describe('BiteshipService', () => {
         return {
           select: jest.fn().mockReturnValue({
             eq: jest.fn().mockReturnValue({
-              single: jest.fn().mockResolvedValue({ data: { role: 'admin' }, error: null }),
+              maybeSingle: jest.fn().mockResolvedValue({ data: { role: 'admin' }, error: null }),
             }),
           }),
         };
@@ -656,6 +667,25 @@ describe('BiteshipService', () => {
       await service.trackPackage('AWB123', courierInput);
       const url = (global.fetch as jest.Mock).mock.calls[0][0] as string;
       expect(url).toContain(expectedPath);
+    });
+
+    it('should reject invalid, path-traversal, or control-char resi before calling Biteship API', async () => {
+      for (const badResi of ['', '   ', '../etc', 'AWB/123', 'AWB\\123', 'AWB?x=1', 'AWB#frag', 'AWB 123', 'A'.repeat(101)]) {
+        await expect(service.trackPackage(badResi, 'jne')).rejects.toThrow(BadRequestException);
+      }
+      expect(global.fetch).not.toHaveBeenCalled();
+    });
+
+    it('should throw BadGatewayException on non-JSON tracking response or TimeoutError', async () => {
+      (global.fetch as jest.Mock).mockResolvedValueOnce({
+        ok: false,
+        status: 502,
+        json: jest.fn().mockRejectedValue(new SyntaxError('<html>502</html>')),
+      });
+      await expect(service.trackPackage('AWB123', 'jne')).rejects.toThrow(BadGatewayException);
+
+      (global.fetch as jest.Mock).mockRejectedValueOnce(new DOMException('timed out', 'TimeoutError'));
+      await expect(service.trackPackage('AWB123', 'jne')).rejects.toThrow(BadGatewayException);
     });
   });
 

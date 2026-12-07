@@ -31,22 +31,22 @@ export default async function Image({
 
       const prodRes = await fetch(
         `${url}/rest/v1/produk?select=id,nama_produk&${filter}&limit=1`,
-        { headers, cache: 'no-store' },
+        { headers, cache: 'no-store', signal: AbortSignal.timeout(5000) },
       );
 
       if (prodRes.ok) {
-        const rows: Array<{ id: string; nama_produk: string }> = await prodRes.json();
+        const rows: Array<{ id: string; nama_produk: string }> = await prodRes.json().catch(() => []);
         const product = rows[0];
         if (product?.nama_produk) name = product.nama_produk;
 
         const pid = product?.id ?? id;
         const priceRes = await fetch(
           `${url}/rest/v1/produk_varian?select=price&produk_id=eq.${encodeURIComponent(pid)}&order=price.asc&limit=1`,
-          { headers, cache: 'no-store' },
+          { headers, cache: 'no-store', signal: AbortSignal.timeout(5000) },
         );
 
         if (priceRes.ok) {
-          const priceRows: Array<{ price: number }> = await priceRes.json();
+          const priceRows: Array<{ price: number }> = await priceRes.json().catch(() => []);
           const p = priceRows[0]?.price;
           if (p && p > 0) {
             priceLabel = 'Mulai Rp' + p.toLocaleString('id-ID');

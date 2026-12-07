@@ -119,6 +119,7 @@ export default function ProductGrid({ products }: { products: Product[] }) {
                   {SORT_OPTIONS.map((opt) => (
                     <button
                       key={opt.id}
+                      type="button"
                       role="option"
                       aria-selected={sortOrder === opt.id}
                       onClick={() => { setSortOrder(opt.id); setShowSort(false); sortBtnRef.current?.focus(); }}
@@ -129,7 +130,7 @@ export default function ProductGrid({ products }: { products: Product[] }) {
                     </button>
                   ))}
                   {sortOrder !== 'default' && (
-                    <button role="option" aria-selected={false} onClick={() => { setSortOrder('default'); setShowSort(false); sortBtnRef.current?.focus(); }} className="w-full text-left px-3 py-2 text-sm rounded-lg text-red-500 hover:bg-red-50 flex items-center gap-2 mt-1">
+                    <button type="button" role="option" aria-selected={false} onClick={() => { setSortOrder('default'); setShowSort(false); sortBtnRef.current?.focus(); }} className="w-full text-left px-3 py-2 text-sm rounded-lg text-red-500 hover:bg-red-50 flex items-center gap-2 mt-1">
                       Hapus Filter
                     </button>
                   )}

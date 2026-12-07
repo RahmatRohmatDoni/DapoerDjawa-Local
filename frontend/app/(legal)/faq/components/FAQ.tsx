@@ -31,6 +31,7 @@ export default function FAQ() {
                     return (
                       <div key={key} className="rounded-xl border border-gray-100 bg-gray-50 overflow-hidden">
                         <button
+                          type="button"
                           id={`faq-btn-${key}`}
                           onClick={() => toggleItem(key)}
                           aria-expanded={isOpen}

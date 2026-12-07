@@ -67,6 +67,11 @@ describe('AuthGuard', () => {
     await expect(guard.canActivate(ctx)).rejects.toThrow(UnauthorizedException);
   });
 
+  it('throws UnauthorizedException for non-string authorization header (e.g. array)', async () => {
+    const ctx = makeCtx(['Bearer a', 'Bearer b'] as any);
+    await expect(guard.canActivate(ctx)).rejects.toThrow(UnauthorizedException);
+  });
+
   it('throws UnauthorizedException for empty Bearer token', async () => {
     const ctx = makeCtx('Bearer    ');
     await expect(guard.canActivate(ctx)).rejects.toThrow(UnauthorizedException);

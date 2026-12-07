@@ -32,7 +32,9 @@ const SWIPE_THRESHOLD = 40;    // px minimum swipe distance
 /*  Helpers                                                           */
 /* ------------------------------------------------------------------ */
 
-const isValidLink = (url: string) => url.startsWith('/') || /^https:\/\//i.test(url);
+const isValidLink = (url: string) =>
+  (url.startsWith('/') && !url.startsWith('//') && !url.includes('\\')) || /^https:\/\//i.test(url);
+const isExternalLink = (url: string) => /^https:\/\//i.test(url);
 const hasOverlay = (b: Banner) => b.title || b.subtitle || b.promoCode;
 
 /** Detect device with real hover capability (not touch-only) */
@@ -67,9 +69,11 @@ function PromoCodeBadge({ code }: { code: string }) {
 
   return (
     <button
+      type="button"
       onClick={handleCopy}
       className="group inline-flex items-center gap-1.5 rounded-lg border-2 border-dashed border-white/60 bg-white/20 px-2.5 py-1 transition-all hover:border-white hover:bg-white/30 active:scale-95 sm:gap-2 sm:px-4 sm:py-2"
       title="Klik untuk salin kode promo"
+      aria-label={`Salin kode promo ${code}`}
     >
       <span className="font-mono text-xs font-bold tracking-wider text-white sm:text-base">
         {code}
@@ -262,14 +266,27 @@ export default function HeroCarousel({ banners, compact = false }: { banners: Ba
                           {/* CTA button */}
                           {safeLink && (
                             <div className="pt-0.5 sm:pt-2">
-                              <Link
-                                href={safeLink}
-                                tabIndex={isActive ? 0 : -1}
-                                className="inline-flex items-center rounded-full bg-white px-3 py-1.5 text-[10px] font-bold text-gray-900 shadow-lg transition-[background-color,box-shadow,transform] hover:bg-amber-50 hover:shadow-xl active:scale-95 sm:px-5 sm:py-2 sm:text-xs md:px-6 md:py-2.5 md:text-sm lg:px-8 lg:py-3 lg:text-base"
-                              >
-                                {ctaText}
-                                <ChevronRight className="ml-0.5 h-3 w-3 sm:ml-1 sm:h-4 sm:w-4" />
-                              </Link>
+                              {isExternalLink(safeLink) ? (
+                                <a
+                                  href={safeLink}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  tabIndex={isActive ? 0 : -1}
+                                  className="inline-flex items-center rounded-full bg-white px-3 py-1.5 text-[10px] font-bold text-gray-900 shadow-lg transition-[background-color,box-shadow,transform] hover:bg-amber-50 hover:shadow-xl active:scale-95 sm:px-5 sm:py-2 sm:text-xs md:px-6 md:py-2.5 md:text-sm lg:px-8 lg:py-3 lg:text-base"
+                                >
+                                  {ctaText}
+                                  <ChevronRight className="ml-0.5 h-3 w-3 sm:ml-1 sm:h-4 sm:w-4" />
+                                </a>
+                              ) : (
+                                <Link
+                                  href={safeLink}
+                                  tabIndex={isActive ? 0 : -1}
+                                  className="inline-flex items-center rounded-full bg-white px-3 py-1.5 text-[10px] font-bold text-gray-900 shadow-lg transition-[background-color,box-shadow,transform] hover:bg-amber-50 hover:shadow-xl active:scale-95 sm:px-5 sm:py-2 sm:text-xs md:px-6 md:py-2.5 md:text-sm lg:px-8 lg:py-3 lg:text-base"
+                                >
+                                  {ctaText}
+                                  <ChevronRight className="ml-0.5 h-3 w-3 sm:ml-1 sm:h-4 sm:w-4" />
+                                </Link>
+                              )}
                             </div>
                           )}
                         </div>
@@ -279,9 +296,15 @@ export default function HeroCarousel({ banners, compact = false }: { banners: Ba
 
                   {/* Clickable area when no overlay but has link */}
                   {!hasOverlay(c) && safeLink && (
-                    <Link href={safeLink} className="absolute inset-0 z-[5]" tabIndex={isActive ? 0 : -1}>
-                      <span className="sr-only">{c.alt}</span>
-                    </Link>
+                    isExternalLink(safeLink) ? (
+                      <a href={safeLink} target="_blank" rel="noopener noreferrer" className="absolute inset-0 z-[5]" tabIndex={isActive ? 0 : -1}>
+                        <span className="sr-only">{c.alt}</span>
+                      </a>
+                    ) : (
+                      <Link href={safeLink} className="absolute inset-0 z-[5]" tabIndex={isActive ? 0 : -1}>
+                        <span className="sr-only">{c.alt}</span>
+                      </Link>
+                    )
                   )}
                 </div>
               );
@@ -293,6 +316,7 @@ export default function HeroCarousel({ banners, compact = false }: { banners: Ba
         {banners.length > 1 && (
           <>
             <button
+              type="button"
               aria-label="Slide sebelumnya"
               onClick={goPrev}
               className="absolute left-2 top-1/2 z-20 flex h-10 w-10 -translate-y-1/2 items-center justify-center rounded-full bg-white/90 shadow-md transition-[opacity,transform,background-color] opacity-70 md:opacity-0 md:group-hover/carousel:opacity-100 hover:bg-white hover:scale-110 sm:h-11 sm:w-11 md:left-4 md:h-12 md:w-12"
@@ -300,6 +324,7 @@ export default function HeroCarousel({ banners, compact = false }: { banners: Ba
               <ChevronLeft className="h-5 w-5 text-gray-700" />
             </button>
             <button
+              type="button"
               aria-label="Slide selanjutnya"
               onClick={goNext}
               className="absolute right-2 top-1/2 z-20 flex h-10 w-10 -translate-y-1/2 items-center justify-center rounded-full bg-white/90 shadow-md transition-[opacity,transform,background-color] opacity-70 md:opacity-0 md:group-hover/carousel:opacity-100 hover:bg-white hover:scale-110 sm:h-11 sm:w-11 md:right-4 md:h-12 md:w-12"
@@ -312,6 +337,7 @@ export default function HeroCarousel({ banners, compact = false }: { banners: Ba
               {banners.map((_, idx) => (
                 <button
                   key={idx}
+                  type="button"
                   onClick={() => goTo(idx)}
                   aria-label={`Slide ${idx + 1}`}
                   className={`p-2 -m-2 group`}

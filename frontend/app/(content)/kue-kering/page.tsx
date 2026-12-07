@@ -2,6 +2,7 @@ import type { Metadata } from 'next';
 import Link from 'next/link';
 
 import { STORE_NAME, STORE_DOMAIN } from '@/lib/store-defaults';
+import { ContentBreadcrumbJsonLd } from '../_components/ContentBreadcrumbJsonLd';
 
 const pageTitle = 'Kue Kering Premium Balikpapan';
 const pageDescription =
@@ -44,6 +45,7 @@ const products = [
 export default function KueKeringPage() {
   return (
     <article>
+      <ContentBreadcrumbJsonLd name={pageTitle} path="/kue-kering" />
       <h1 className="mb-4 text-2xl font-bold text-gray-900 md:text-3xl">
         Apa Saja Kue Kering yang Tersedia di {STORE_NAME}?
       </h1>

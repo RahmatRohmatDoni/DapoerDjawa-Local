@@ -2,7 +2,7 @@ import { Metadata } from 'next';
 import Link from 'next/link';
 import { AlertCircle, ArrowRight, CheckCircle, Clock, ShoppingBag } from 'lucide-react';
 
-import { createClient } from '@/lib/server';
+import { getServerSupabase } from '@/lib/supabase-server';
 import { STORE_NAME } from '@/lib/store-defaults';
 import { Footer } from '@/components/layout/Footer';
 
@@ -25,7 +25,7 @@ export default async function OrderSuccessPage({
   let orderRecord: { invoice_number: string | null; status: string | null } | null = null;
 
   if (orderId) {
-    const supabase = await createClient();
+    const supabase = await getServerSupabase();
     const { data: { user } } = await supabase.auth.getUser();
     if (user) {
       const { data } = await supabase

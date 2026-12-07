@@ -16,32 +16,47 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [state, setState] = useState<AuthState>({ user: null, role: null, loading: true });
 
   const fetchRole = useCallback(async (userId: string) => {
-    const { data } = await supabase.from('users').select('role').eq('id_user', userId).single();
-    return data?.role || 'user';
+    try {
+      const { data } = await supabase.from('users').select('role').eq('id_user', userId).maybeSingle();
+      return data?.role || 'user';
+    } catch {
+      return 'user';
+    }
   }, []);
 
   useEffect(() => {
+    let active = true;
+
     const init = async () => {
-      const { data: { session } } = await supabase.auth.getSession();
-      if (session?.user) {
-        const role = await fetchRole(session.user.id);
-        setState({ user: session.user, role, loading: false });
-      } else {
-        setState({ user: null, role: null, loading: false });
+      try {
+        const { data: { session } } = await supabase.auth.getSession();
+        if (!active) return;
+        if (session?.user) {
+          const role = await fetchRole(session.user.id);
+          if (active) setState({ user: session.user, role, loading: false });
+        } else {
+          setState({ user: null, role: null, loading: false });
+        }
+      } catch {
+        if (active) setState({ user: null, role: null, loading: false });
       }
     };
-    init();
+    void init();
 
-    const { data: { subscription } } = supabase.auth.onAuthStateChange(async (event, session) => {
+    const { data: { subscription } } = supabase.auth.onAuthStateChange(async (_event, session) => {
+      if (!active) return;
       if (session?.user) {
         const role = await fetchRole(session.user.id);
-        setState({ user: session.user, role, loading: false });
+        if (active) setState({ user: session.user, role, loading: false });
       } else {
         setState({ user: null, role: null, loading: false });
       }
     });
 
-    return () => subscription.unsubscribe();
+    return () => {
+      active = false;
+      subscription.unsubscribe();
+    };
   }, [fetchRole]);
 
   return <AuthContext.Provider value={state}>{children}</AuthContext.Provider>;

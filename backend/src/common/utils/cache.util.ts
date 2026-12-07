@@ -8,7 +8,7 @@ export class MemoryCache {
   private readonly maxEntries: number;
 
   constructor(maxEntries = 500) {
-    this.maxEntries = Math.max(1, Math.floor(maxEntries));
+    this.maxEntries = Number.isFinite(maxEntries) ? Math.max(1, Math.floor(maxEntries)) : 500;
   }
 
   get<T>(key: string): T | null {
@@ -22,6 +22,10 @@ export class MemoryCache {
   }
 
   set<T>(key: string, data: T, ttlMs: number): void {
+    if (!Number.isFinite(ttlMs) || ttlMs <= 0) {
+      this.store.delete(key);
+      return;
+    }
     const now = Date.now();
     if (this.store.has(key)) {
       this.store.delete(key);

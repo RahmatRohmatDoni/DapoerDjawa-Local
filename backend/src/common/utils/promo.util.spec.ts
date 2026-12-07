@@ -9,12 +9,18 @@ describe('restorePromoUsage', () => {
     };
   });
 
-  it('calls rpc with correct params on success', async () => {
+  it('calls rpc with trimmed uppercase promo code on success', async () => {
     supabase.rpc.mockResolvedValue({ error: null });
 
-    await restorePromoUsage(supabase, 'SAVE10');
+    await restorePromoUsage(supabase, '  save10  ');
 
     expect(supabase.rpc).toHaveBeenCalledWith('decrement_promo_usage', { p_promo_code: 'SAVE10' });
+  });
+
+  it('skips rpc when promo code is empty or whitespace-only', async () => {
+    await restorePromoUsage(supabase, '   ');
+
+    expect(supabase.rpc).not.toHaveBeenCalled();
   });
 
   it('logs but does not throw when rpc returns error', async () => {

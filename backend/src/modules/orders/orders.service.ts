@@ -44,6 +44,7 @@ export class OrdersService implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(OrdersService.name);
   private cleanupTimer: ReturnType<typeof setInterval> | null = null;
   private bootCleanupTimer: ReturnType<typeof setTimeout> | null = null;
+  private isCleaningUp = false;
 
   constructor(
     private supabaseService: SupabaseService,
@@ -79,71 +80,96 @@ export class OrdersService implements OnModuleInit, OnModuleDestroy {
   }
 
   async cleanupExpiredDraftOrders(ttlMinutes = DRAFT_ORDER_TTL_MINUTES): Promise<{ cleaned: number }> {
-    const supabase = this.supabaseService.adminClient;
-    const cutoffIso = new Date(Date.now() - ttlMinutes * 60 * 1000).toISOString();
-
-    const { data: expiredDrafts, error } = await supabase
-      .from('orders')
-      .select('id, promo_code, discount')
-      .eq('status', 'draft')
-      .lt('created_at', cutoffIso)
-      .limit(50);
-
-    if (error || !expiredDrafts?.length) {
+    if (this.isCleaningUp) {
+      this.logger.debug('Draft cleanup already in progress; skipping overlapping run');
       return { cleaned: 0 };
     }
+    this.isCleaningUp = true;
+    try {
+      const supabase = this.supabaseService.adminClient;
+      const cutoffIso = new Date(Date.now() - ttlMinutes * 60 * 1000).toISOString();
 
-    let cleaned = 0;
-    for (const draft of expiredDrafts) {
-      const { data: cancelled, error: cancelErr } = await supabase
+      const { data: expiredDrafts, error } = await supabase
         .from('orders')
-        .update({ status: 'cancelled' })
-        .eq('id', draft.id)
+        .select('id, promo_code, discount')
         .eq('status', 'draft')
-        .select('id')
-        .single();
+        .lt('created_at', cutoffIso)
+        .limit(50);
 
-      if (cancelErr || !cancelled) continue;
+      if (error) {
+        this.logger.warn(`Failed to query expired draft orders: ${error.message}`);
+        return { cleaned: 0 };
+      }
+      if (!expiredDrafts?.length) {
+        return { cleaned: 0 };
+      }
 
-      const { data: items } = await supabase
-        .from('order_items')
-        .select('variant_id, qty')
-        .eq('order_id', draft.id);
+      let cleaned = 0;
+      for (const draft of expiredDrafts) {
+        const { data: cancelled, error: cancelErr } = await supabase
+          .from('orders')
+          .update({ status: 'cancelled' })
+          .eq('id', draft.id)
+          .eq('status', 'draft')
+          .select('id')
+          .single();
 
-      if (items?.length) {
-        for (const item of items) {
-          if (!item.variant_id || !item.qty) continue;
-          const { error: restoreErr } = await supabase.rpc('restore_stock', {
-            p_variant_id: item.variant_id,
-            p_qty: Number(item.qty),
-          });
-          if (restoreErr) {
-            this.logger.error(`Draft TTL cleanup failed to restore stock for variant ${item.variant_id}: ${restoreErr.message}`);
+        if (cancelErr || !cancelled) continue;
+
+        const { data: items } = await supabase
+          .from('order_items')
+          .select('variant_id, qty')
+          .eq('order_id', draft.id);
+
+        if (items?.length) {
+          for (const item of items) {
+            if (!item.variant_id || !item.qty) continue;
+            try {
+              const { error: restoreErr } = await supabase.rpc('restore_stock', {
+                p_variant_id: item.variant_id,
+                p_qty: Number(item.qty),
+              });
+              if (restoreErr) {
+                this.logger.error(`Draft TTL cleanup failed to restore stock for variant ${item.variant_id}: ${restoreErr.message}`);
+              }
+            } catch (err) {
+              this.logger.error(
+                `Draft TTL cleanup exception restoring stock for variant ${item.variant_id}: ${err instanceof Error ? err.message : String(err)}`,
+              );
+            }
           }
         }
+
+        const normalizedPromo = typeof draft.promo_code === 'string' ? draft.promo_code.trim().toUpperCase() : '';
+        if (normalizedPromo && Number(draft.discount) > 0) {
+          await restorePromoUsage(supabase, normalizedPromo);
+        }
+
+        cleaned++;
       }
 
-      if (draft.promo_code && Number(draft.discount) > 0) {
-        await restorePromoUsage(supabase, draft.promo_code);
+      if (cleaned > 0) {
+        this.logger.log(`Cleaned up ${cleaned} expired draft order(s) older than ${ttlMinutes}m`);
       }
 
-      cleaned++;
+      return { cleaned };
+    } finally {
+      this.isCleaningUp = false;
     }
-
-    if (cleaned > 0) {
-      this.logger.log(`Cleaned up ${cleaned} expired draft order(s) older than ${ttlMinutes}m`);
-    }
-
-    return { cleaned };
   }
 
   async validatePromo(code: string, subtotal: number) {
-    if (!code?.trim()) throw new BadRequestException('Kode promo harus diisi.');
+    const trimmedCode = typeof code === 'string' ? code.trim() : '';
+    if (!trimmedCode) throw new BadRequestException('Kode promo harus diisi.');
+    if (trimmedCode.length > 50) throw new BadRequestException('Kode promo maksimal 50 karakter.');
+    if (!Number.isFinite(subtotal) || subtotal <= 0) {
+      throw new BadRequestException('Subtotal harus lebih dari 0');
+    }
     const supabase = this.supabaseService.adminClient;
     const { data: promo, error } = await supabase
       .from('promo_codes')
       .select('code, discount_type, discount_value, max_discount, min_order_value, usage_limit, used_count, is_active, start_date, end_date')
-      .eq('code', code.toUpperCase().trim())
+      .eq('code', trimmedCode.toUpperCase())
       .maybeSingle();
 
     if (error) {
@@ -450,21 +476,28 @@ export class OrdersService implements OnModuleInit, OnModuleDestroy {
       );
     }
 
+    const customerName = String(payload.customerName || '').trim();
+    const customerPhone = String(payload.customerPhone || '').trim();
+    const shippingAddress = String(payload.shippingAddress || '').trim();
+    const shippingCity = String(payload.shippingCity || '').trim();
+    const shippingPostalCode = String(payload.shippingPostalCode || '').trim();
+    const customerNote = typeof payload.customerNote === 'string' ? payload.customerNote.trim() : payload.customerNote;
+
     const grandTotal = Math.max(0, Math.round(subtotal - discount + verifiedCost));
     const prevGrandTotal = Math.round(Number(order.grand_total ?? 0));
 
     const { data: updatedOrder, error: updateError } = await supabase
       .from('orders')
       .update({
-        customer_name: payload.customerName,
-        customer_phone: payload.customerPhone,
-        shipping_address: payload.shippingAddress,
-        shipping_city: payload.shippingCity,
-        shipping_postal_code: payload.shippingPostalCode,
-        shipping_courier: payload.shippingCourier,
+        customer_name: customerName,
+        customer_phone: customerPhone,
+        shipping_address: shippingAddress,
+        shipping_city: shippingCity,
+        shipping_postal_code: shippingPostalCode,
+        shipping_courier: clientCourier,
         shipping_cost: verifiedCost,
         grand_total: grandTotal,
-        customer_note: payload.customerNote,
+        customer_note: customerNote,
         status: 'pending',
         total_weight: Math.ceil(totalWeight),
         total_length: Math.ceil(totalLength),
@@ -490,14 +523,17 @@ export class OrdersService implements OnModuleInit, OnModuleDestroy {
       await this.paymentService?.cancelMidtransTransaction(orderId);
     }
 
-    await supabase
+    const { error: userUpdateErr } = await supabase
       .from('users')
       .update({
-        nama_user: payload.customerName,
-        no_hp: payload.customerPhone,
-        alamat: payload.shippingAddress,
+        nama_user: customerName,
+        no_hp: customerPhone,
+        alamat: shippingAddress,
       })
       .eq('id_user', userId);
+    if (userUpdateErr) {
+      this.logger.warn(`Failed to sync profile for user ${userId} during finalizeOrder: ${userUpdateErr.message}`);
+    }
 
     return { success: true, order: updatedOrder };
   }
@@ -514,7 +550,7 @@ export class OrdersService implements OnModuleInit, OnModuleDestroy {
     if (error || !order) throw new BadRequestException('Pesanan tidak ditemukan');
     if (order.user_id !== userId) throw new BadRequestException('Akses ditolak');
 
-    const status = order.status.toLowerCase();
+    const status = String(order.status || '').toLowerCase();
 
     // Draft/pending → langsung cancel
     if (['draft', 'pending'].includes(status)) {
@@ -535,21 +571,28 @@ export class OrdersService implements OnModuleInit, OnModuleDestroy {
       if (items?.length) {
         for (const item of items) {
           if (!item.variant_id || !item.qty) continue;
-          const { error: restoreErr } = await supabase.rpc('restore_stock', {
-            p_variant_id: item.variant_id,
-            p_qty: Number(item.qty),
-          });
-          if (restoreErr) {
-            this.logger.error(`Failed to restore stock for variant ${item.variant_id}: ${restoreErr.message}`);
+          try {
+            const { error: restoreErr } = await supabase.rpc('restore_stock', {
+              p_variant_id: item.variant_id,
+              p_qty: Number(item.qty),
+            });
+            if (restoreErr) {
+              this.logger.error(`Failed to restore stock for variant ${item.variant_id}: ${restoreErr.message}`);
+            }
+          } catch (err) {
+            this.logger.error(
+              `Exception restoring stock for variant ${item.variant_id}: ${err instanceof Error ? err.message : String(err)}`,
+            );
           }
         }
         this.logger.log(`Stock restored for cancelled order ${orderId}`);
       }
 
       // Restore promo usage count on cancel
-      if (order.promo_code && Number(order.discount) > 0) {
-        await restorePromoUsage(supabase, order.promo_code);
-        this.logger.log(`Promo usage restored for code ${order.promo_code} (order ${orderId})`);
+      const normalizedPromo = typeof order.promo_code === 'string' ? order.promo_code.trim().toUpperCase() : '';
+      if (normalizedPromo && Number(order.discount) > 0) {
+        await restorePromoUsage(supabase, normalizedPromo);
+        this.logger.log(`Promo usage restored for code ${normalizedPromo} (order ${orderId})`);
       }
 
       // Cancel active Midtrans transaction if order was pending payment

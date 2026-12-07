@@ -129,6 +129,26 @@ describe('ShippingService', () => {
       expect(body.items[0].height).toBe(15);
       expect(body.items[0].value).toBe(100000);
     });
+
+    it('should throw BadGatewayException on TimeoutError and non-JSON response', async () => {
+      (global.fetch as jest.Mock).mockRejectedValueOnce(new DOMException('timed out', 'TimeoutError'));
+      await expect(service.getRates('DEST_AREA_456')).rejects.toThrow(BadGatewayException);
+
+      (global.fetch as jest.Mock).mockResolvedValueOnce({
+        ok: true,
+        json: jest.fn().mockRejectedValue(new SyntaxError('bad json')),
+      });
+      await expect(service.getRates('DEST_AREA_456')).rejects.toThrow(BadGatewayException);
+    });
+
+    it('should handle non-array pricing gracefully', async () => {
+      (global.fetch as jest.Mock).mockResolvedValue({
+        ok: true,
+        json: jest.fn().mockResolvedValue({ pricing: 'unexpected' }),
+      });
+      const result = await service.getRates('DEST_AREA_456');
+      expect(result.data).toEqual([]);
+    });
   });
 
   // ───── searchAreas ─────
@@ -218,6 +238,31 @@ describe('ShippingService', () => {
 
       const result = await service.searchAreas('nowhere');
       expect(result.data).toEqual([]);
+    });
+
+    it('should normalize whitespace & case for searchAreas cache key and handle non-JSON responses', async () => {
+      (global.fetch as jest.Mock).mockResolvedValueOnce({
+        ok: true,
+        json: jest.fn().mockResolvedValue({
+          areas: [{ id: 'a1', name: 'Balikpapan', administrative_division_level_1_name: 'Kaltim', administrative_division_level_2_name: 'Balikpapan' }],
+        }),
+      });
+
+      await service.searchAreas('  Balikpapan  ');
+      const cached = await service.searchAreas('balikpapan');
+      expect(global.fetch).toHaveBeenCalledTimes(1);
+      expect(cached.data).toHaveLength(1);
+
+      // Overly long search string safely returns empty without calling API
+      expect((await service.searchAreas('a'.repeat(101))).data).toEqual([]);
+      expect(global.fetch).toHaveBeenCalledTimes(1);
+
+      // Non-JSON response throws BadGatewayException
+      (global.fetch as jest.Mock).mockResolvedValueOnce({
+        ok: true,
+        json: jest.fn().mockRejectedValue(new SyntaxError('<html>502</html>')),
+      });
+      await expect(service.searchAreas('surabaya')).rejects.toThrow(BadGatewayException);
     });
   });
 });

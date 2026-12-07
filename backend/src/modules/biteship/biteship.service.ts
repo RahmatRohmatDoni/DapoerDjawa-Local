@@ -188,7 +188,7 @@ export class BiteshipService {
       });
     } catch (err) {
       await supabaseAdmin.from('orders').update({ shipment_requested_at: null }).eq('id', orderId).is('biteship_order_id', null);
-      if (err instanceof DOMException && err.name === 'AbortError') {
+      if (err instanceof DOMException && (err.name === 'AbortError' || err.name === 'TimeoutError')) {
         throw new BadGatewayException('Layanan pengiriman tidak merespons, coba lagi nanti');
       }
       throw new BadGatewayException('Gagal menghubungi layanan pengiriman');
@@ -204,11 +204,11 @@ export class BiteshipService {
       });
     }
 
-    const biteship = (await biteshipResponse.json()) as BiteshipResponse;
-    const biteshipOrderId = biteship.id || biteship.order_id;
-    const trackingNumber = biteship.courier?.waybill_id || biteship.waybill_id || biteship.tracking_id || null;
+    const biteship = (await biteshipResponse.json().catch(() => null)) as BiteshipResponse | null;
+    const biteshipOrderId = biteship?.id || biteship?.order_id;
+    const trackingNumber = biteship?.courier?.waybill_id || biteship?.waybill_id || biteship?.tracking_id || null;
 
-    if (!biteshipOrderId) {
+    if (!biteship || !biteshipOrderId) {
       await supabaseAdmin.from('orders').update({ shipment_requested_at: null }).eq('id', orderId).is('biteship_order_id', null);
       throw new BadGatewayException('Shipment berhasil namun ID tidak ditemukan');
     }
@@ -257,14 +257,24 @@ export class BiteshipService {
   }
 
   async trackPackage(resi: string, courier?: string, userId?: string) {
+    const trimmedResi = typeof resi === 'string' ? resi.trim() : '';
+    if (
+      !trimmedResi ||
+      trimmedResi.length > 100 ||
+      /[\s/\\?#\x00-\x1f\x7f]/.test(trimmedResi) ||
+      trimmedResi.includes('..')
+    ) {
+      throw new BadRequestException('Nomor resi tidak valid');
+    }
+
     const biteshipApiKey = this.configService.getOrThrow<string>('BITESHIP_API_KEY');
-    const safeResi = encodeURIComponent(resi.trim());
+    const safeResi = encodeURIComponent(trimmedResi);
 
     if (userId) {
       const { data: ownerCheck } = await this.supabaseService.adminClient
         .from('orders')
         .select('id')
-        .eq('tracking_number', resi.trim())
+        .eq('tracking_number', trimmedResi)
         .eq('user_id', userId)
         .maybeSingle();
       if (!ownerCheck) {
@@ -272,8 +282,9 @@ export class BiteshipService {
           .from('users')
           .select('role')
           .eq('id_user', userId)
-          .single();
-        if (!adminCheck || !['admin', 'owner'].includes(adminCheck.role)) {
+          .maybeSingle();
+        const role = typeof adminCheck?.role === 'string' ? adminCheck.role.trim().toLowerCase() : '';
+        if (!['admin', 'owner'].includes(role)) {
           throw new ForbiddenException('Anda tidak memiliki akses untuk melacak resi ini');
         }
       }
@@ -289,18 +300,26 @@ export class BiteshipService {
         { method: 'GET', headers: { Authorization: biteshipApiKey }, signal: AbortSignal.timeout(15000) },
       );
     } catch (err) {
-      if (err instanceof DOMException && err.name === 'AbortError') {
+      if (err instanceof DOMException && (err.name === 'AbortError' || err.name === 'TimeoutError')) {
         throw new BadGatewayException('Layanan pengiriman tidak merespons, coba lagi nanti');
       }
       throw new BadGatewayException('Gagal menghubungi layanan pengiriman');
     }
 
-    const data = (await res.json()) as BiteshipTrackingResponse;
+    const data = (await res.json().catch(() => null)) as BiteshipTrackingResponse | null;
+    if (!data) {
+      this.logger.error(`Biteship Tracking returned non-JSON response (HTTP ${res.status}) for resi ${trimmedResi}`);
+      throw new BadGatewayException('Layanan pengiriman mengembalikan respons tidak valid');
+    }
     if (!res.ok || !data.success) {
+      if (res.status >= 500) {
+        throw new BadGatewayException('Layanan pengiriman sedang bermasalah, coba lagi nanti');
+      }
       throw new NotFoundException(data.error || 'Data pelacakan tidak ditemukan');
     }
 
-    const history = (data.history || []).map(
+    const rawHistory = Array.isArray(data.history) ? data.history : [];
+    const history = rawHistory.map(
       ({ note, status, updated_at }: { note: string; status: string; updated_at: string }) => ({
         note, status, updated_at,
       }),
@@ -311,7 +330,12 @@ export class BiteshipService {
 
   async verifyWebhookViaApi(payload: BiteshipWebhookPayload): Promise<BiteshipWebhookPayload> {
     const biteshipOrderId = String(payload.order_id || '').trim();
-    if (!biteshipOrderId) {
+    if (
+      !biteshipOrderId ||
+      biteshipOrderId.length > 100 ||
+      /[\s/\\?#\x00-\x1f\x7f]/.test(biteshipOrderId) ||
+      biteshipOrderId.includes('..')
+    ) {
       throw new ForbiddenException('Webhook signature tidak valid');
     }
 
@@ -351,11 +375,11 @@ export class BiteshipService {
       throw new ForbiddenException('Webhook Biteship tidak valid');
     }
 
-    const data = (await res.json()) as {
+    const data = (await res.json().catch(() => null)) as {
       success?: boolean;
       status?: string;
       courier?: { waybill_id?: string | null; tracking_id?: string | null };
-    };
+    } | null;
 
     if (!data || data.success === false) {
       throw new ForbiddenException('Order Biteship tidak terverifikasi');
