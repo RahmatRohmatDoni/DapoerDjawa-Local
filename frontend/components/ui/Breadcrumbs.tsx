@@ -2,6 +2,7 @@
 
 import Link from 'next/link';
 import { ChevronRight, Home } from 'lucide-react';
+import { escapeJsonLd } from '@/lib/sanitize';
 import { STORE_DOMAIN } from '@/lib/store-defaults';
 
 export type BreadcrumbItem = {
@@ -34,7 +35,7 @@ export default function Breadcrumbs({ items }: BreadcrumbsProps) {
     <nav aria-label="Breadcrumb" className="mb-4 md:mb-6">
       <script
         type="application/ld+json"
-        dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }}
+        dangerouslySetInnerHTML={{ __html: escapeJsonLd(jsonLd) }}
       />
       <ol className="flex flex-wrap items-center gap-1.5 text-xs md:text-sm text-gray-500">
         <li>

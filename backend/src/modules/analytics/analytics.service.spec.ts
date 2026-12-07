@@ -1,5 +1,5 @@
 import { Test, TestingModule } from '@nestjs/testing';
-import { HttpException } from '@nestjs/common';
+import { BadRequestException, HttpException } from '@nestjs/common';
 
 import { AnalyticsService } from './analytics.service';
 import { SupabaseService } from '../../config/supabase.config';
@@ -20,8 +20,8 @@ function makeChain(): MockChain {
   const self: Record<string, unknown> = {};
   const methods = [
     'from', 'select', 'insert', 'delete', 'update',
-    'eq', 'neq', 'in', 'not', 'ilike', 'gte', 'lte',
-    'order', 'limit', 'single', 'maybeSingle',
+    'eq', 'neq', 'in', 'not', 'ilike', 'gte', 'lte', 'or',
+    'order', 'limit', 'range', 'single', 'maybeSingle',
   ];
   for (const m of methods) {
     self[m] = jest.fn().mockReturnValue(self);
@@ -166,8 +166,8 @@ describe('AnalyticsService', () => {
 
     it('excludes self-recommendation', async () => {
       const rules2 = [
-        { product_b: 'Nastar Classic', product_c: null, support: 0.5, confidence: 0.9, lift: 2.0 },
-        { product_b: 'Kastengel Keju', product_c: null, support: 0.3, confidence: 0.7, lift: 1.5 },
+        { product_a: 'Nastar Classic', product_b: 'Nastar Classic', product_c: null, support: 0.5, confidence: 0.9, lift: 2.0 },
+        { product_a: 'Nastar Classic', product_b: 'Kastengel Keju', product_c: null, support: 0.3, confidence: 0.7, lift: 1.5 },
       ];
 
       const p = service.getRecommendations('Nastar Classic');
@@ -183,6 +183,25 @@ describe('AnalyticsService', () => {
       const names = (result.recommendations as Array<{ name: string }>).map((r) => r.name);
       expect(names).not.toContain('Nastar Classic');
       expect(names).toContain('Kastengel Keju');
+    });
+
+    it('matches 2-itemset rules case-insensitively', async () => {
+      const rules2 = [
+        { product_a: 'Nastar Classic', product_b: 'Kastengel Keju', product_c: null, support: 0.3, confidence: 0.8, lift: 1.5 },
+      ];
+
+      const p = service.getRecommendations('nastar classic');
+      await tick();
+      expect(chains[0].ilike).toHaveBeenCalledWith('product_a', 'nastar classic');
+      chains[0]._resolve({ data: rules2, error: null });
+      chains[1]._resolve({ data: [], error: null });
+      await tick();
+      chains[2]._resolve({ data: [{ id: 'p1', nama_produk: 'Kastengel Keju' }], error: null });
+      await tick();
+      chains[3]._resolve({ data: [{ produk_id: 'p1', price: 5000, img: '/k.jpg', stok: 5 }], error: null });
+
+      const result = await p;
+      expect(result.recommendations).toHaveLength(1);
     });
   });
 
@@ -283,6 +302,43 @@ describe('AnalyticsService', () => {
         slug: 'nastar-daun',
       });
     });
+
+    it('filters out-of-stock products BEFORE slicing top 6 recommendations', async () => {
+      // 8 candidate rules; top 2 are out-of-stock -> should still return 6 in-stock items (Produk2..Produk7)
+      const rules = Array.from({ length: 8 }, (_, i) => ({
+        product_a: 'Nastar Classic',
+        product_b: `Produk${i}`,
+        product_c: null,
+        support: 0.3,
+        confidence: 0.9 - i * 0.05,
+        lift: 1.5,
+      }));
+
+      const p = service.getBatchRecommendations(['Nastar Classic']);
+      await tick();
+      chains[0]._resolve({ data: rules, error: null });
+      await tick();
+      chains[1]._resolve({ data: rules.map((r, i) => ({ id: `p${i}`, nama_produk: r.product_b })), error: null });
+      await tick();
+      chains[2]._resolve({
+        data: rules.map((_, i) => ({
+          id: `v${i}`,
+          produk_id: `p${i}`,
+          price: 5000,
+          img: '/img.jpg',
+          ukuran: '300gr',
+          stok: i < 2 ? 0 : 10, // first 2 out of stock
+        })),
+        error: null,
+      });
+
+      const result = await p;
+      const recs = result.recommendations as Array<{ name: string }>;
+      expect(recs).toHaveLength(6);
+      expect(recs.map((r) => r.name)).not.toContain('Produk0');
+      expect(recs.map((r) => r.name)).not.toContain('Produk1');
+      expect(recs.map((r) => r.name)).toContain('Produk7');
+    });
   });
 
   // =========================================================================
@@ -373,6 +429,72 @@ describe('AnalyticsService', () => {
       expect(result.success).toBe(true);
       expect(result.totalOrders).toBe(0);
     });
+
+    it('returns existing fpGrowthRules even when filtered orders are empty', async () => {
+      const p = service.getDashboardStats('thisMonth');
+      await tick();
+      chains[0]._resolve({ data: [], error: null }); // orders empty
+      chains[1]._resolve({ count: 4, error: null }); // produk count
+      chains[2]._resolve({
+        data: [{ product_a: 'Nastar Classic', product_b: 'Kastengel Keju', product_c: null, support: 0.2, confidence: 0.7, lift: 1.5 }],
+        error: null,
+      });
+      chains[3]._resolve({
+        data: [{ img: '/nastar.jpg', produk: { nama_produk: 'Nastar Classic' } }],
+        error: null,
+      });
+
+      const result = await p;
+      expect(result.totalOrders).toBe(0);
+      expect(result.activeRulesCount).toBe(1);
+      expect(result.fpGrowthRules).toHaveLength(1);
+      expect(result.fpGrowthRules[0].image_a).toBe('/nastar.jpg');
+    });
+
+    it('normalizes unknown timeframe values to "all" cache key', async () => {
+      const p1 = service.getDashboardStats('bogus-timeframe');
+      await tick();
+      chains[0]._resolve({ data: [], error: null });
+      chains[1]._resolve({ count: 5, error: null });
+      chains[2]._resolve({ data: [], error: null });
+      chains[3]._resolve({ data: [], error: null });
+      const res1 = await p1;
+
+      const chainCountAfterFirst = chains.length;
+      // Another invalid timeframe or undefined should hit the same "dash:all" cache entry
+      const res2 = await service.getDashboardStats(undefined);
+      expect(res2).toEqual(res1);
+      expect(chains.length).toBe(chainCountAfterFirst);
+    });
+
+    it('paginates delivered orders beyond 1,000 rows', async () => {
+      const now = new Date().toISOString();
+      const page1 = Array.from({ length: 1000 }, (_, i) => ({
+        id: `o${i}`,
+        grand_total: 10000,
+        created_at: now,
+        order_items: [{ product_name: 'Nastar', price: 10000, qty: 1 }],
+      }));
+      const page2 = [
+        { id: 'o1000', grand_total: 25000, created_at: now, order_items: [{ product_name: 'Nastar', price: 25000, qty: 1 }] },
+      ];
+
+      const p = service.getDashboardStats();
+      await tick();
+      // chain 0 = orders page 1, chain 1 = produk count, chain 2 = rules, chain 3 = variants
+      chains[0]._resolve({ data: page1, error: null });
+      chains[1]._resolve({ count: 1, error: null });
+      chains[2]._resolve({ data: [], error: null });
+      chains[3]._resolve({ data: [], error: null });
+      await tick();
+      // chain 4 = orders page 2
+      expect(chains[4].range).toHaveBeenCalledWith(1000, 1999);
+      chains[4]._resolve({ data: page2, error: null });
+
+      const result = await p;
+      expect(result.totalOrders).toBe(1001);
+      expect(result.totalRevenue).toBe(1000 * 10000 + 25000);
+    });
   });
 
   // =========================================================================
@@ -395,7 +517,7 @@ describe('AnalyticsService', () => {
       await expect(p).rejects.toThrow(HttpException);
     });
 
-    it('generates rules from transactions and inserts to DB', async () => {
+    it('inserts new batch FIRST then deletes older batches from DB', async () => {
       const orders = [
         ...Array.from({ length: 8 }, (_, i) => ({
           id: `o${i}`,
@@ -416,10 +538,13 @@ describe('AnalyticsService', () => {
       // chain 0 = orders fetch
       chains[0]._resolve({ data: orders, error: null });
       await tick();
-      // chain 1 = fp_growth_rules delete old
+      // chain 1 = fp_growth_rules INSERT new batch FIRST
+      expect(chains[1].insert).toHaveBeenCalled();
       chains[1]._resolve({ data: null, error: null });
       await tick();
-      // chain 2 = fp_growth_rules insert
+      // chain 2 = fp_growth_rules DELETE older batches
+      expect(chains[2].delete).toHaveBeenCalled();
+      expect(chains[2].or).toHaveBeenCalledWith(expect.stringMatching(/^batch_id\.neq\..+,batch_id\.is\.null$/));
       chains[2]._resolve({ data: null, error: null });
 
       const result = await p;
@@ -430,8 +555,7 @@ describe('AnalyticsService', () => {
       expect(result.processData!.step8_rules.length).toBeGreaterThan(0);
     });
 
-    it('returns no rules when no items pass min support', async () => {
-      // Each order unique product — no frequent pairs at high threshold
+    it('clears stale rules when no items pass min support', async () => {
       const orders = Array.from({ length: 3 }, (_, i) => ({
         id: `o${i}`,
         order_items: [{ product_name: `UniqueProduct${i}` }],
@@ -440,11 +564,16 @@ describe('AnalyticsService', () => {
       const p = service.generateFpGrowthRules(0.99, 0.99);
       await tick();
       chains[0]._resolve({ data: orders, error: null });
+      await tick();
+      // chain 1 = delete stale rules
+      expect(chains[1].delete).toHaveBeenCalled();
+      chains[1]._resolve({ data: null, error: null });
+
       const result = await p;
       expect(result).toMatchObject({ success: true, totalRules: 0, processData: null });
     });
 
-    it('handles insert error by throwing HttpException', async () => {
+    it('does NOT delete live rules when insert fails', async () => {
       const orders = [
         ...Array.from({ length: 8 }, (_, i) => ({
           id: `o${i}`,
@@ -463,10 +592,32 @@ describe('AnalyticsService', () => {
       await tick();
       chains[0]._resolve({ data: orders, error: null });
       await tick();
-      // delete ok, or insert fails
+      // chain 1 = insert fails -> should throw WITHOUT calling delete
       chains[1]._resolve({ data: null, error: { message: 'insert failed' } });
 
       await expect(p).rejects.toThrow(HttpException);
+      expect(chains).toHaveLength(2);
+      expect(chains[1].insert).toHaveBeenCalled();
+      expect(chains[1].delete).not.toHaveBeenCalled();
+    });
+
+    it('re-throws BadRequestException (400) when baskets exceed 10,000 cap', async () => {
+      const makeBatch = (offset: number, size: number) =>
+        Array.from({ length: size }, (_, i) => ({
+          id: `o${offset + i}`,
+          order_items: [{ product_name: 'Nastar Classic' }],
+        }));
+
+      const p = service.generateFpGrowthRules(0.05, 0.4);
+      // Resolve 10 full pages of 1000 + 11th page with 1 more -> 10,001 baskets
+      for (let page = 0; page < 10; page++) {
+        await tick();
+        chains[page]._resolve({ data: makeBatch(page * 1000, 1000), error: null });
+      }
+      await tick();
+      chains[10]._resolve({ data: makeBatch(10000, 1), error: null });
+
+      await expect(p).rejects.toThrow(BadRequestException);
     });
   });
 });

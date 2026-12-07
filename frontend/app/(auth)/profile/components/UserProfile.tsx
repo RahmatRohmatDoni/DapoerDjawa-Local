@@ -233,6 +233,7 @@ export default function UserProfile() {
             <div className="mt-1 flex items-center gap-2">
               <input
                 type={field === 'phone' ? 'tel' : 'text'}
+                maxLength={field === 'phone' ? 20 : 100}
                 value={editValue}
                 onChange={(e) => setEditValue(e.target.value)}
                 onKeyDown={(e) => { if (e.key === 'Enter') handleSaveEdit(); if (e.key === 'Escape') handleCancelEdit(); }}
@@ -249,7 +250,7 @@ export default function UserProfile() {
             </div>
           ) : (
             <div className="mt-0.5 flex items-center gap-2">
-              <p className={`text-base font-${field ? 'bold' : 'semibold'} ${value ? 'text-gray-900' : 'text-gray-400 italic'} ${!field ? 'break-all' : 'wrap-break-word'}`}>
+              <p className={`text-base ${field ? 'font-bold' : 'font-semibold'} ${value ? 'text-gray-900' : 'text-gray-400 italic'} ${!field ? 'break-all' : 'wrap-break-word'}`}>
                 {value || (field === 'phone' ? 'Belum diatur' : value)}
               </p>
               {field && (

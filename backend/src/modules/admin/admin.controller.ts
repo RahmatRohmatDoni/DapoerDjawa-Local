@@ -27,19 +27,25 @@ export class AdminController {
   @Post()
   @HttpCode(HttpStatus.CREATED)
   async inviteAdmin(@Body() dto: InviteAdminDto, @CurrentUser() user: CurrentUserPayload) {
+    const rawFrontendUrl = this.configService.get<string>('FRONTEND_URL', 'http://localhost:3000');
+    const primaryOrigin = rawFrontendUrl.split(',')[0].trim().replace(/\/+$/, '');
     return this.adminService.inviteAdmin(
       dto.email.trim().toLowerCase(),
       (dto.name || '').trim(),
       dto.no_hp?.trim() ?? null,
       dto.alamat?.trim() ?? null,
-      this.configService.get<string>('FRONTEND_URL', 'http://localhost:3000'),
+      primaryOrigin,
       user,
     );
   }
 
   @Patch(':id/name')
-  async updateName(@Param('id', ParseUUIDPipe) userId: string, @Body() dto: UpdateNameDto) {
-    return this.adminService.updateAdminName(userId, dto.nama_user);
+  async updateName(
+    @Param('id', ParseUUIDPipe) userId: string,
+    @Body() dto: UpdateNameDto,
+    @CurrentUser() user: CurrentUserPayload,
+  ) {
+    return this.adminService.updateAdminName(userId, dto.nama_user, user);
   }
 
   @Patch(':id/role')

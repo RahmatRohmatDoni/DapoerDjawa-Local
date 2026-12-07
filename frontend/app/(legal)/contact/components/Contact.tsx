@@ -9,7 +9,7 @@ const contactChannels = [
     href: 'https://wa.me/62895383270632',
     icon: '/wa.png',
     cta: 'Chat via WhatsApp',
-    hours: 'Senin - Sabtu, 08:00 - 20:00 WIB',
+    hours: 'Senin - Sabtu, 08:00 - 20:00 WITA',
   },
   {
     name: 'Instagram',

@@ -4,10 +4,23 @@ import { createServerClient } from '@supabase/ssr';
 export async function GET(request: NextRequest) {
   const requestUrl = new URL(request.url);
   const code = requestUrl.searchParams.get('code');
-  const next = requestUrl.searchParams.get('next') || '/update-password';
+  const rawNext = requestUrl.searchParams.get('next');
+  const isSafeRelativePath = (value: string) =>
+    value.startsWith('/') && !value.startsWith('//') && !value.includes('\\');
+  const next =
+    rawNext === null
+      ? '/update-password'
+      : isSafeRelativePath(rawNext)
+        ? rawNext
+        : '/';
 
   if (code) {
-    const response = NextResponse.redirect(new URL(next, requestUrl.origin));
+    const redirectUrl = new URL(next, requestUrl.origin);
+    const safeRedirectUrl =
+      redirectUrl.origin === requestUrl.origin
+        ? redirectUrl
+        : new URL('/', requestUrl.origin);
+    const response = NextResponse.redirect(safeRedirectUrl);
 
     const supabase = createServerClient(
       process.env.NEXT_PUBLIC_SUPABASE_URL!,

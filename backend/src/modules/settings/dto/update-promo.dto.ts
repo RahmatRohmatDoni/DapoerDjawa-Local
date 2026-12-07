@@ -1,4 +1,4 @@
-import { IsBoolean, IsDateString, IsIn, IsNumber, IsOptional, IsString, Matches, MaxLength, Min, ValidateIf } from 'class-validator';
+import { IsBoolean, IsDateString, IsIn, IsInt, IsNumber, IsOptional, IsString, Matches, MaxLength, Min, ValidateIf } from 'class-validator';
 
 export class UpdatePromoDto {
   @IsOptional()
@@ -31,7 +31,7 @@ export class UpdatePromoDto {
 
   @IsOptional()
   @ValidateIf((_o, v) => v !== null)
-  @IsNumber()
+  @IsInt({ message: 'Batas penggunaan harus berupa bilangan bulat' })
   @Min(1)
   usage_limit?: number | null;
 

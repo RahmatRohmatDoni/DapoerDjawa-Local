@@ -174,7 +174,8 @@ export default function DetailClient({ product, initialReviews, fpGrowthProducts
     const text = replyText.trim();
     if (!text) return;
     if (!currentUser) return toast.add({ type: 'error', title: 'Silakan login terlebih dahulu' });
-    if (currentUser.role !== 'admin' && currentUser.role !== 'owner') {
+    const normalizedRole = currentUser.role?.toLowerCase();
+    if (normalizedRole !== 'admin' && normalizedRole !== 'owner') {
       return toast.add({ type: 'error', title: 'Anda tidak memiliki akses' });
     }
 
@@ -207,7 +208,8 @@ export default function DetailClient({ product, initialReviews, fpGrowthProducts
     try {
       // Ownership check: admin/owner can delete any, customer can only delete own
       let query = supabase.from('reviews').delete().eq('id', reviewId);
-      if (currentUser?.role !== 'admin' && currentUser?.role !== 'owner') {
+      const normalizedRole = currentUser?.role?.toLowerCase();
+      if (normalizedRole !== 'admin' && normalizedRole !== 'owner') {
         query = query.eq('user_id', currentUser?.id ?? '');
       }
       const { error } = await query;

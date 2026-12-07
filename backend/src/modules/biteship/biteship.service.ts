@@ -209,6 +209,7 @@ export class BiteshipService {
     const trackingNumber = biteship.courier?.waybill_id || biteship.waybill_id || biteship.tracking_id || null;
 
     if (!biteshipOrderId) {
+      await supabaseAdmin.from('orders').update({ shipment_requested_at: null }).eq('id', orderId).is('biteship_order_id', null);
       throw new BadGatewayException('Shipment berhasil namun ID tidak ditemukan');
     }
 
@@ -233,7 +234,7 @@ export class BiteshipService {
 
     // Audit log for shipment creation
     if (caller) {
-      this.auditService.log({
+      await this.auditService.log({
         user_id: caller.id,
         user_email: caller.email,
         user_role: caller.role,
@@ -273,15 +274,13 @@ export class BiteshipService {
           .eq('id_user', userId)
           .single();
         if (!adminCheck || !['admin', 'owner'].includes(adminCheck.role)) {
-          throw new BadRequestException('Anda tidak memiliki akses untuk melacak resi ini');
+          throw new ForbiddenException('Anda tidak memiliki akses untuk melacak resi ini');
         }
       }
     }
 
-    const safeCourier = (typeof courier === 'string' ? courier : 'jne')
-      .toLowerCase()
-      .split(' ')[0]
-      .replace(/[^a-z0-9]/g, '');
+    const resolvedCourier = getCourierCompany(typeof courier === 'string' && courier.trim() ? courier : 'jne');
+    const safeCourier = encodeURIComponent(resolvedCourier.replace(/[^a-z0-9_]/g, '') || 'jne');
 
     let res: Response;
     try {
@@ -321,6 +320,17 @@ export class BiteshipService {
       throw new ForbiddenException('Webhook signature tidak valid');
     }
 
+    // Verify order exists locally BEFORE calling external Biteship API (prevents unthrottled API oracle)
+    const { data: localOrder, error: localOrderError } = await this.supabaseService.adminClient
+      .from('orders')
+      .select('id')
+      .eq('biteship_order_id', biteshipOrderId)
+      .maybeSingle();
+
+    if (localOrderError || !localOrder) {
+      throw new ForbiddenException('Webhook Biteship tidak valid');
+    }
+
     let res: Response;
     try {
       res = await fetch(`${BITESHIP_API_URL}/${encodeURIComponent(biteshipOrderId)}`, {
@@ -351,17 +361,16 @@ export class BiteshipService {
       throw new ForbiddenException('Order Biteship tidak terverifikasi');
     }
 
-    const verifiedWaybill =
-      payload.courier_waybill_id ||
-      data.courier?.waybill_id ||
-      payload.waybill_id ||
-      payload.courier?.waybill_id ||
-      undefined;
+    // Always prefer Biteship API's authoritative waybill_id over attacker-controlled webhook body
+    const authoritativeWaybill = data.courier?.waybill_id || data.courier?.tracking_id || undefined;
 
     return {
       ...payload,
-      status: data.status || payload.status,
-      courier_waybill_id: verifiedWaybill,
+      order_id: biteshipOrderId,
+      status: data.status,
+      courier_waybill_id: authoritativeWaybill,
+      waybill_id: undefined,
+      courier: authoritativeWaybill ? { waybill_id: authoritativeWaybill } : undefined,
     };
   }
 

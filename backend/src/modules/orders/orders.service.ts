@@ -1,6 +1,6 @@
 import * as crypto from 'crypto';
 
-import { BadRequestException, Injectable, Logger, OnModuleDestroy, OnModuleInit, Optional } from '@nestjs/common';
+import { BadRequestException, ConflictException, Injectable, Logger, OnModuleDestroy, OnModuleInit, Optional } from '@nestjs/common';
 
 import { SupabaseService } from '../../config/supabase.config';
 import { ShippingRate } from '../../types';
@@ -163,15 +163,16 @@ export class OrdersService implements OnModuleInit, OnModuleDestroy {
     if (promo.min_order_value && subtotal < promo.min_order_value)
       throw new BadRequestException(`Minimal belanja untuk promo ini adalah Rp${new Intl.NumberFormat('id-ID').format(promo.min_order_value)}`);
 
-    let discountAmount: number;
+    let rawDiscount: number;
     if (promo.discount_type === 'nominal') {
-      discountAmount = promo.discount_value;
+      rawDiscount = Number(promo.discount_value) || 0;
     } else {
-      discountAmount = subtotal * (promo.discount_value / 100);
-      if (promo.max_discount && discountAmount > promo.max_discount) {
-        discountAmount = promo.max_discount;
+      rawDiscount = subtotal * ((Number(promo.discount_value) || 0) / 100);
+      if (promo.max_discount && rawDiscount > promo.max_discount) {
+        rawDiscount = Number(promo.max_discount);
       }
     }
+    const discountAmount = Math.min(Math.round(subtotal), Math.max(0, Math.round(rawDiscount)));
 
     return {
       valid: true,
@@ -218,12 +219,18 @@ export class OrdersService implements OnModuleInit, OnModuleDestroy {
     const reservedItems: Array<{ variant_id: string; qty: number }> = [];
     const rollbackReservedStock = async () => {
       for (const reservedItem of reservedItems) {
-        const { error: restoreErr } = await supabase.rpc('restore_stock', {
-          p_variant_id: reservedItem.variant_id,
-          p_qty: reservedItem.qty,
-        });
-        if (restoreErr) {
-          this.logger.error(`Failed to rollback stock for variant ${reservedItem.variant_id}: ${restoreErr.message}`);
+        try {
+          const { error: restoreErr } = await supabase.rpc('restore_stock', {
+            p_variant_id: reservedItem.variant_id,
+            p_qty: reservedItem.qty,
+          });
+          if (restoreErr) {
+            this.logger.error(`Failed to rollback stock for variant ${reservedItem.variant_id}: ${restoreErr.message}`);
+          }
+        } catch (err) {
+          this.logger.error(
+            `Exception rolling back stock for variant ${reservedItem.variant_id}: ${err instanceof Error ? err.message : String(err)}`,
+          );
         }
       }
     };
@@ -262,11 +269,15 @@ export class OrdersService implements OnModuleInit, OnModuleDestroy {
       };
     });
 
+    subtotal = Math.round(subtotal);
+    const trimmedPromo = promoCode?.trim();
+    const normalizedPromoCode = trimmedPromo ? trimmedPromo.toUpperCase() : undefined;
+
     let discountAmount = 0;
-    if (promoCode) {
+    if (normalizedPromoCode) {
       const { data: claimed, error: claimError } = await supabase.rpc(
         'claim_promo_if_available',
-        { p_promo_code: promoCode.toUpperCase(), p_subtotal: subtotal },
+        { p_promo_code: normalizedPromoCode, p_subtotal: subtotal },
       );
 
       if (claimError) {
@@ -279,10 +290,11 @@ export class OrdersService implements OnModuleInit, OnModuleDestroy {
         throw new BadRequestException('Kode promo tidak valid atau sudah habis.');
       }
 
-      discountAmount = Number(claimed[0].discount_amount) || 0;
+      const rawDiscount = Number(claimed[0].discount_amount) || 0;
+      discountAmount = Math.min(subtotal, Math.max(0, Math.round(rawDiscount)));
     }
 
-    const grandTotal = Math.max(0, subtotal - discountAmount);
+    const grandTotal = Math.max(0, Math.round(subtotal - discountAmount));
     const invoiceNumber = `INV-${Date.now()}-${crypto.randomBytes(4).toString('hex')}`;
 
     const { data: orderData, error: orderError } = await supabase
@@ -295,7 +307,7 @@ export class OrdersService implements OnModuleInit, OnModuleDestroy {
         discount: discountAmount,
         status: 'draft',
         invoice_number: invoiceNumber,
-        ...(promoCode ? { promo_code: promoCode.toUpperCase().trim() } : {}),
+        ...(normalizedPromoCode ? { promo_code: normalizedPromoCode } : {}),
       })
       .select('id')
       .single();
@@ -303,8 +315,8 @@ export class OrdersService implements OnModuleInit, OnModuleDestroy {
     if (orderError) {
       this.logger.error('Failed to create order', orderError);
       await rollbackReservedStock();
-      if (promoCode) {
-        await restorePromoUsage(supabase, promoCode.toUpperCase().trim());
+      if (normalizedPromoCode) {
+        await restorePromoUsage(supabase, normalizedPromoCode);
       }
       throw new BadRequestException('Gagal membuat pesanan.');
     }
@@ -318,8 +330,8 @@ export class OrdersService implements OnModuleInit, OnModuleDestroy {
       await supabase.from('orders').delete().eq('id', orderData.id);
       await rollbackReservedStock();
       // Rollback promo usage if claimed
-      if (promoCode) {
-        await restorePromoUsage(supabase, promoCode.toUpperCase().trim());
+      if (normalizedPromoCode) {
+        await restorePromoUsage(supabase, normalizedPromoCode);
       }
       throw new BadRequestException('Gagal memproses item pesanan.');
     }
@@ -341,7 +353,7 @@ export class OrdersService implements OnModuleInit, OnModuleDestroy {
 
     const { data: order, error } = await supabase
       .from('orders')
-      .select('id, user_id, status, subtotal, discount')
+      .select('id, user_id, status, subtotal, discount, grand_total')
       .eq('id', orderId)
       .single();
 
@@ -363,25 +375,30 @@ export class OrdersService implements OnModuleInit, OnModuleDestroy {
     // --- Kalkulasi dimensi & berat paket realistis ---
     let baseWeight = 0;
     let maxTinggi = 0;
+    let maxDiameter = 0;
     let totalToples = 0;
 
     for (const item of orderItems) {
       const variant = item.produk_varian as unknown as OrderVariantJoin;
       const berat = Number(variant?.berat) || 340;
       const tinggi = Number(variant?.tinggi) || 7;
+      const rawDiameter = Number(variant?.diameter);
+      const diameter = Number.isFinite(rawDiameter) && rawDiameter > 0 ? rawDiameter : TOPLES_DIAMETER;
       const qty = Number(item.qty) || 1;
       baseWeight += berat * qty;
       maxTinggi = Math.max(maxTinggi, tinggi);
+      maxDiameter = Math.max(maxDiameter, diameter);
       totalToples += qty;
     }
 
-    if (!totalToples) { totalToples = 1; baseWeight = 340; maxTinggi = 7; }
+    if (!totalToples) { totalToples = 1; baseWeight = 340; maxTinggi = 7; maxDiameter = TOPLES_DIAMETER; }
 
     const layers = totalToples <= STACK_THRESHOLD ? 1 : Math.min(MAX_LAYERS, 2);
     const toplesPerLayer = Math.ceil(totalToples / layers);
     const cols = Math.ceil(Math.sqrt(toplesPerLayer));
     const rows = Math.ceil(toplesPerLayer / cols);
-    const cellSize = TOPLES_DIAMETER + GAP;
+    const effectiveDiameter = maxDiameter > 0 ? maxDiameter : TOPLES_DIAMETER;
+    const cellSize = effectiveDiameter + GAP;
 
     const totalWeight = baseWeight + BASE_KARDUS_GR + (BUBBLE_PER_TOPLES_GR * totalToples);
     const totalLength = (cols * cellSize) + PADDING;
@@ -425,7 +442,7 @@ export class OrdersService implements OnModuleInit, OnModuleDestroy {
       throw new BadRequestException(`Kurir "${clientCourier}" tidak tersedia untuk tujuan ini. Silakan pilih kurir lain.`);
     }
 
-    const verifiedCost = Number(matchedRate.cost);
+    const verifiedCost = Math.round(Number(matchedRate.cost));
     if (Math.abs(clientCost - verifiedCost) > 1) {
       this.logger.warn(`SHIPPING COST MISMATCH: client sent ${clientCost}, Biteship says ${verifiedCost} for courier ${clientCourier} (order ${orderId})`);
       throw new BadRequestException(
@@ -433,7 +450,8 @@ export class OrdersService implements OnModuleInit, OnModuleDestroy {
       );
     }
 
-    const grandTotal = Math.max(0, subtotal - discount + verifiedCost);
+    const grandTotal = Math.max(0, Math.round(subtotal - discount + verifiedCost));
+    const prevGrandTotal = Math.round(Number(order.grand_total ?? 0));
 
     const { data: updatedOrder, error: updateError } = await supabase
       .from('orders')
@@ -455,12 +473,21 @@ export class OrdersService implements OnModuleInit, OnModuleDestroy {
         shipping_area_id: destinationAreaId,
       })
       .eq('id', orderId)
+      .in('status', ['draft', 'pending'])
       .select('id, status, grand_total, shipping_cost, shipping_courier')
-      .single();
+      .maybeSingle();
 
     if (updateError) {
       this.logger.error(`Failed to update order finalization: ${updateError.message}`, updateError);
       throw new BadRequestException(`Gagal menyimpan detail pengiriman: ${updateError.message}`);
+    }
+    if (!updatedOrder) {
+      throw new ConflictException('Status pesanan berubah saat proses finalisasi. Silakan muat ulang halaman.');
+    }
+
+    // If re-finalizing a pending order with a changed grand_total, cancel stale Midtrans transaction best-effort
+    if (order.status === 'pending' && prevGrandTotal !== grandTotal) {
+      await this.paymentService?.cancelMidtransTransaction(orderId);
     }
 
     await supabase
@@ -507,6 +534,7 @@ export class OrdersService implements OnModuleInit, OnModuleDestroy {
         .eq('order_id', orderId);
       if (items?.length) {
         for (const item of items) {
+          if (!item.variant_id || !item.qty) continue;
           const { error: restoreErr } = await supabase.rpc('restore_stock', {
             p_variant_id: item.variant_id,
             p_qty: Number(item.qty),

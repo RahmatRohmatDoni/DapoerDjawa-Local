@@ -5,73 +5,155 @@
 
 /** Alias map for normalizing courier company names to Biteship codes. */
 export const COURIER_COMPANY_ALIASES: Record<string, string> = {
+  'jne': 'jne',
+  'jnt': 'jnt',
   'j&t': 'jnt',
   'j & t': 'jnt',
   'j&t express': 'jnt',
+  'j&t cargo': 'jnt',
+  'sicepat': 'sicepat',
   'si cepat': 'sicepat',
+  'sicepat ekspres': 'sicepat',
+  'anteraja': 'anteraja',
   'anter aja': 'anteraja',
+  'ninja': 'ninja',
+  'ninja xpress': 'ninja',
+  'ninja express': 'ninja',
+  'ninja van': 'ninja',
+  'ide': 'ide',
   'id express': 'ide',
+  'pos': 'pos',
   'pos indonesia': 'pos',
+  'tiki': 'tiki',
+  'wahana': 'wahana',
 };
+
+const SORTED_ALIAS_KEYS = Object.keys(COURIER_COMPANY_ALIASES).sort((a, b) => b.length - a.length);
 
 /** Courier type codes recognized as direct matches (no further mapping needed). */
 export const DIRECT_COURIER_CODES = [
-  'reg', 'yes', 'oke', 'jtr', 'jtr_150', 'jtr_150_250', 'jtr_250',
+  'reg', 'yes', 'oke', 'ctc', 'sps', 'jtr', 'jtr_150', 'jtr_150_250', 'jtr_250',
+  'ez', 'super', 'cargo',
+  'best', 'gokil', 'siunt', 'halu',
+  'standard', 'express', 'economy',
   'same_day', 'next_day', 'instant', 'instant_car', 'normal',
   'ons', 'sds', 'eko', 'ndp', 'rgp', 'pas', 'ecp', 'hwp',
 ];
 
 /**
  * Resolve a raw shipping courier string to a Biteship courier company code.
- * Extracts the portion before the first '-' and normalizes it.
+ * Handles hyphenated ("JNE - REG", "JNE-REG"), spaced ("J&T Express", "Si Cepat", "Ninja Xpress"),
+ * and hyphenless ("JNE REG", "AnterAja Same Day") formats.
  */
 export function getCourierCompany(shippingCourier: string | null): string {
-  const raw = shippingCourier?.split('-')[0]?.trim().toLowerCase() || '';
-  return COURIER_COMPANY_ALIASES[raw] || raw;
+  if (!shippingCourier) return '';
+  const normalized = shippingCourier.trim().toLowerCase();
+  if (!normalized) return '';
+
+  const beforeHyphen = normalized.split('-')[0].trim();
+  if (COURIER_COMPANY_ALIASES[beforeHyphen]) {
+    return COURIER_COMPANY_ALIASES[beforeHyphen];
+  }
+
+  for (const key of SORTED_ALIAS_KEYS) {
+    if (beforeHyphen === key || beforeHyphen.startsWith(`${key} `)) {
+      return COURIER_COMPANY_ALIASES[key];
+    }
+  }
+
+  return beforeHyphen.split(/\s+/)[0].replace(/[^a-z0-9_]/g, '');
+}
+
+function extractServicePart(normalized: string): string {
+  if (normalized.includes('-')) {
+    return normalized.split('-').slice(1).join('-').trim();
+  }
+  for (const key of SORTED_ALIAS_KEYS) {
+    if (normalized === key) {
+      return key.includes('cargo') ? 'cargo' : '';
+    }
+    if (normalized.startsWith(`${key} `)) {
+      return normalized.slice(key.length).trim();
+    }
+  }
+  return '';
 }
 
 /**
  * Resolve a raw shipping courier string to a Biteship courier type code.
- * Uses direct code matching first, then falls back to keyword-based detection.
+ * Uses direct code matching first, then falls back to courier-specific keyword detection.
  */
 export function getCourierType(shippingCourier: string | null): string {
   if (!shippingCourier) return '';
-  const courier = shippingCourier.trim().toLowerCase();
-  const lastPart = courier.split('-').slice(1).join('-').trim();
+  const normalized = shippingCourier.trim().toLowerCase();
+  if (!normalized) return '';
 
-  if (DIRECT_COURIER_CODES.includes(lastPart)) return lastPart;
+  const company = getCourierCompany(normalized);
+  const servicePart = extractServicePart(normalized);
+  const serviceNorm = servicePart.replace(/[\s-]+/g, '_');
 
-  const isMatch = (words: string[]) => words.some((w) => courier.includes(w));
+  if (DIRECT_COURIER_CODES.includes(servicePart)) return servicePart;
+  if (DIRECT_COURIER_CODES.includes(serviceNorm)) return serviceNorm;
 
-  if (isMatch(['jne'])) {
-    if (isMatch(['reguler', 'regular'])) return 'reg';
-    if (isMatch(['yes'])) return 'yes';
-    if (isMatch(['oke'])) return 'oke';
-    if (isMatch(['jtr 150 250'])) return 'jtr_150_250';
-    if (isMatch(['jtr 250'])) return 'jtr_250';
-    if (isMatch(['jtr 150'])) return 'jtr_150';
-    if (isMatch(['jtr'])) return 'jtr';
+  const has = (words: string[]) => words.some((w) => servicePart.includes(w));
+
+  if (company === 'jne') {
+    if (has(['reguler', 'regular', 'reg'])) return 'reg';
+    if (has(['yes'])) return 'yes';
+    if (has(['oke'])) return 'oke';
+    if (has(['ctc', 'city courier'])) return 'ctc';
+    if (has(['sps', 'super speed'])) return 'sps';
+    if (has(['jtr 150 250', 'jtr>150-<250', 'jtr_150_250'])) return 'jtr_150_250';
+    if (has(['jtr 250', 'jtr>250', 'jtr_250'])) return 'jtr_250';
+    if (has(['jtr 150', 'jtr<150', 'jtr_150'])) return 'jtr_150';
+    if (has(['jtr', 'trucking'])) return 'jtr';
   }
-  if (isMatch(['jnt', 'j&t']) && isMatch(['ez', 'reg'])) return 'ez';
-  if (isMatch(['sicepat']) && isMatch(['reguler', 'regular'])) return 'reg';
-  if (isMatch(['anteraja'])) {
-    if (isMatch(['reguler', 'regular'])) return 'reg';
-    if (isMatch(['same day'])) return 'same_day';
-    if (isMatch(['next day'])) return 'next_day';
+
+  if (company === 'jnt') {
+    if (has(['super'])) return 'super';
+    if (has(['cargo'])) return 'cargo';
+    if (has(['ez', 'reguler', 'regular', 'reg'])) return 'ez';
   }
-  if (isMatch(['tiki'])) {
-    if (isMatch(['reguler', 'regular', 'reg'])) return 'reg';
-    if (isMatch(['ons'])) return 'ons';
-    if (isMatch(['sds'])) return 'sds';
-    if (isMatch(['eko'])) return 'eko';
+
+  if (company === 'sicepat') {
+    if (has(['best'])) return 'best';
+    if (has(['gokil', 'cargo'])) return 'gokil';
+    if (has(['siunt', 'siuntung'])) return 'siunt';
+    if (has(['halu'])) return 'halu';
+    if (has(['sds', 'same day', 'sameday'])) return 'sds';
+    if (has(['reguler', 'regular', 'reg'])) return 'reg';
   }
-  if (isMatch(['wahana'])) return 'normal';
-  if (isMatch(['pos'])) {
-    if (isMatch(['kilat'])) return 'kilat_khusus';
-    if (isMatch(['q9'])) return 'q9_same_day';
-    if (isMatch(['same day'])) return 'same_day';
-    if (isMatch(['next day'])) return 'next_day';
-    if (isMatch(['jumbo'])) return 'jumbo_ekonomi';
+
+  if (company === 'anteraja') {
+    if (has(['same day', 'same_day', 'sameday'])) return 'same_day';
+    if (has(['next day', 'next_day', 'nextday'])) return 'next_day';
+    if (has(['economy', 'ekonomi'])) return 'economy';
+    if (has(['cargo'])) return 'cargo';
+    if (has(['reguler', 'regular', 'reg'])) return 'reg';
+  }
+
+  if (company === 'ninja') {
+    if (has(['next day', 'next_day', 'nextday'])) return 'next_day';
+    if (has(['express', 'ekspres'])) return 'express';
+    if (has(['standard', 'standar'])) return 'standard';
+    if (has(['reguler', 'regular', 'reg'])) return 'reg';
+  }
+
+  if (company === 'tiki') {
+    if (has(['reguler', 'regular', 'reg'])) return 'reg';
+    if (has(['ons'])) return 'ons';
+    if (has(['sds'])) return 'sds';
+    if (has(['eko'])) return 'eko';
+  }
+
+  if (company === 'wahana') return 'normal';
+
+  if (company === 'pos') {
+    if (has(['kilat'])) return 'kilat_khusus';
+    if (has(['q9'])) return 'q9_same_day';
+    if (has(['same day', 'same_day', 'sameday'])) return 'same_day';
+    if (has(['next day', 'next_day', 'nextday'])) return 'next_day';
+    if (has(['jumbo'])) return 'jumbo_ekonomi';
   }
 
   return '';

@@ -12,7 +12,7 @@ permissions:
 
 jobs:
   backend:
-    name: Backend (lint + test)
+    name: Backend (typecheck + test)
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -60,6 +60,12 @@ jobs:
 
       - run: npm run lint
 
+      - run: npx tsc --noEmit
+
       - run: npm run build
 
-      - run: npm run seo:check
+      # Checks live production (https://www.dapoerdjawa.my.id); skip on PRs so prod hiccups don't block unrelated PRs
+      - name: Live production SEO check
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        continue-on-error: true
+        run: npm run seo:check

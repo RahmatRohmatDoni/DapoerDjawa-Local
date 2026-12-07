@@ -2,7 +2,7 @@
 
 import React, { useState, useRef, useEffect } from 'react';
 import Image from 'next/image';
-import { TrendingUp, ShoppingBag, Package, Box, Download, Sparkles, RefreshCw, ArrowUpRight, ChevronDown, SlidersHorizontal, Info } from 'lucide-react';
+import { AlertCircle, TrendingUp, ShoppingBag, Package, Box, Download, Sparkles, RefreshCw, ArrowUpRight, ChevronDown, SlidersHorizontal, Info } from 'lucide-react';
 import {
   AreaChart,
   Area,
@@ -85,9 +85,13 @@ function OverviewTab({ initialStats }: OverviewTabProps) {
   const [showExportMenu, setShowExportMenu] = useState(false);
   const dropdownRef = useRef<HTMLDivElement>(null);
   const [stats, setStats] = useState(initialStats);
+  const [isLoadingStats, setIsLoadingStats] = useState(true);
+  const [statsError, setStatsError] = useState<string | null>(null);
+  const [statsReloadKey, setStatsReloadKey] = useState(0);
 
   useEffect(() => {
-    const fetchStats = async () => {
+    let isMounted = true;
+    const loadStats = async () => {
       try {
         const { data: { session } } = await supabase.auth.getSession();
         const res = await fetch(`${API_URL}/analytics/dashboard`, {
@@ -95,18 +99,32 @@ function OverviewTab({ initialStats }: OverviewTabProps) {
             ...(session?.access_token ? { Authorization: `Bearer ${session.access_token}` } : {}),
           },
         });
-        if (!res.ok) throw new Error('Request failed');
+        if (!res.ok) {
+          const errBody = await res.json().catch(() => ({}));
+          throw new Error(errBody.error || errBody.message || `Gagal memuat statistik (${res.status})`);
+        }
         const data = await res.json();
-        if (data.success) setStats(data);
-      } catch {
+        if (!data.success) {
+          throw new Error(data.error || 'Gagal memuat statistik dashboard.');
+        }
+        if (isMounted) {
+          setStats(data);
+          setStatsError(null);
+        }
+      } catch (err: unknown) {
+        if (isMounted) {
+          setStatsError(err instanceof Error ? err.message : 'Gagal memuat data ringkasan bisnis.');
+        }
+      } finally {
+        if (isMounted) setIsLoadingStats(false);
       }
     };
-    fetchStats();
-  }, []);
+    void loadStats();
+    return () => { isMounted = false; };
+  }, [statsReloadKey]);
 
   const {
-    totalRevenue = 0,
-    // totalOrders not directly displayed — revenue/orders come from periodStats
+    // totalRevenue and totalOrders come from periodStats
     totalProducts = 0,
     chartData,
     periodStats,
@@ -256,9 +274,8 @@ function OverviewTab({ initialStats }: OverviewTabProps) {
     const printDate = new Intl.DateTimeFormat('id-ID', { dateStyle: 'full', timeStyle: 'short' }).format(new Date());
     const periodText = periodLabelMap[mode];
     const periodChartData = chartData?.[mode] || [];
-    const periodRevenue = periodChartData.length > 0
-      ? periodChartData.reduce((acc, curr) => acc + (curr.revenue || 0), 0)
-      : totalRevenue;
+    const pdfPeriodStats = periodStats?.[mode] || { revenue: 0, orders: 0 };
+    const periodRevenue = pdfPeriodStats.revenue;
 
     const COLORS = {
       dark: [15, 23, 42] as [number, number, number],
@@ -344,7 +361,6 @@ function OverviewTab({ initialStats }: OverviewTabProps) {
     doc.text('Ringkasan Eksekutif', margin, y);
     y += 6;
 
-    const pdfPeriodStats = periodStats?.[mode] || { revenue: 0, orders: 0 };
     const cardWidth = (contentWidth - 9) / 4;
     const cardHeight = 28;
     const cardData = [
@@ -603,6 +619,28 @@ function OverviewTab({ initialStats }: OverviewTabProps) {
         </div>
       </div>
 
+      {statsError && (
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
+          <div className="flex items-center gap-2">
+            <AlertCircle className="h-4 w-4 shrink-0 text-red-600" />
+            <span>{statsError}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              setIsLoadingStats(true);
+              setStatsError(null);
+              setStatsReloadKey((k) => k + 1);
+            }}
+            disabled={isLoadingStats}
+            className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-red-200 bg-white px-3 py-1.5 text-xs font-semibold text-red-700 hover:bg-red-100 disabled:opacity-50"
+          >
+            <RefreshCw className={`h-3.5 w-3.5 ${isLoadingStats ? 'animate-spin' : ''}`} />
+            Coba Lagi
+          </button>
+        </div>
+      )}
+
       <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-4">
         {summaryCards.map((stat) => {
           const Icon = stat.icon;
@@ -724,7 +762,7 @@ function OverviewTab({ initialStats }: OverviewTabProps) {
           </div>
         </div>
       )}
-      {showFpGrowthResults && fpGrowthRules.length > 0 && (
+      {fpGrowthRules.length > 0 && (
         <div className="rounded-2xl border border-amber-100 bg-white p-3 sm:p-6 shadow-xs">
           <div className="mb-4 sm:mb-5 flex items-center gap-2">
             <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-amber-100 text-amber-600">
@@ -734,9 +772,11 @@ function OverviewTab({ initialStats }: OverviewTabProps) {
               <h3 className="text-base sm:text-lg font-bold text-gray-900">Rekomendasi Bundling Aktif (Hasil FP-Growth)</h3>
               <p className="text-xs text-gray-500">
                 Strategi paket produk otomatis dari riwayat transaksi
-                <span className="ml-2 inline-flex items-center gap-1 text-[10px] font-medium text-amber-600">
-                  Support ≥ {(minSupport * 100).toFixed(0)}% · Confidence ≥ {(minConfidence * 100).toFixed(0)}%
-                </span>
+                {fpGrowthProcessData && (
+                  <span className="ml-2 inline-flex items-center gap-1 text-[10px] font-medium text-amber-600">
+                    Support ≥ {(fpGrowthProcessData.parameters.minSupport * 100).toFixed(0)}% · Confidence ≥ {(fpGrowthProcessData.parameters.minConfidence * 100).toFixed(0)}%
+                  </span>
+                )}
               </p>
             </div>
           </div>

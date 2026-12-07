@@ -16,7 +16,15 @@ const promoSchema = z.object({
   code: z.string().min(3, 'Kode promo minimal 3 karakter').regex(/^[a-zA-Z0-9_]+$/, 'Kode promo hanya boleh huruf, angka, dan underscore (_)'),
 });
 
-type AppliedPromo = { code: string; type: 'fixed' | 'percentage'; value: number; maxDiscount?: number | null; discountAmount: number };
+type AppliedPromo = {
+  code: string;
+  type: 'fixed' | 'percentage';
+  value: number;
+  maxDiscount?: number | null;
+  minOrderValue?: number | null;
+  discountAmount: number;
+  validatedSubtotal: number;
+};
 
 interface CartSummaryProps {
   subtotal: number;
@@ -31,19 +39,72 @@ export default function CartSummary({ subtotal, cartCount, isCartLoading, onChec
   const [promoError, setPromoError] = useState('');
   const [appliedPromo, setAppliedPromo] = useState<AppliedPromo | null>(null);
 
-  // Recalculate discount when subtotal changes
+  // Re-check min_order_value and recalculate discount whenever subtotal changes
   React.useEffect(() => {
     if (!appliedPromo) return;
-    if (appliedPromo.type === 'percentage') {
-      let newDiscount = Math.round(subtotal * (appliedPromo.value / 100));
-      if (appliedPromo.maxDiscount && newDiscount > appliedPromo.maxDiscount) {
-        newDiscount = appliedPromo.maxDiscount;
-      }
-      // eslint-disable-next-line react-hooks/set-state-in-effect -- recalculating discount when subtotal changes
-      setAppliedPromo(prev => prev ? { ...prev, discountAmount: newDiscount } : null);
+    if (subtotal <= 0) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- clearing promo when cart becomes empty
+      setAppliedPromo(null);
+      setPromoError('');
+      return;
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- appliedPromo intentionally omitted to avoid infinite loop; setAppliedPromo callback reads latest state
-  }, [subtotal]);
+    if (appliedPromo.minOrderValue && subtotal < appliedPromo.minOrderValue) {
+      const minMsg = `Minimal belanja untuk promo ${appliedPromo.code} adalah Rp${appliedPromo.minOrderValue.toLocaleString('id-ID')}.`;
+      setAppliedPromo(null);
+      setPromoError(minMsg);
+      toast.add({ type: 'error', title: 'Promo Dilepas', description: minMsg });
+      return;
+    }
+    if (subtotal === appliedPromo.validatedSubtotal) return;
+
+    const controller = new AbortController();
+    const timer = setTimeout(async () => {
+      try {
+        const { data: { session } } = await supabase.auth.getSession();
+        if (!session?.access_token) return;
+        const res = await fetch(
+          `${API_URL}/orders/validate-promo?code=${encodeURIComponent(appliedPromo.code)}&subtotal=${subtotal}`,
+          {
+            headers: { Authorization: `Bearer ${session.access_token}` },
+            signal: controller.signal,
+          },
+        );
+        const result = await res.json();
+        if (!res.ok) {
+          const errMsg = result.error || result.message || 'Promo tidak lagi memenuhi syarat.';
+          setAppliedPromo(null);
+          setPromoError(errMsg);
+          toast.add({ type: 'error', title: 'Promo Dilepas', description: errMsg });
+          return;
+        }
+        setAppliedPromo({
+          code: result.code,
+          type: result.discount_type === 'nominal' ? 'fixed' : 'percentage',
+          value: result.discount_value,
+          maxDiscount: result.max_discount,
+          minOrderValue: result.min_order_value ?? appliedPromo.minOrderValue ?? null,
+          discountAmount: result.discount_amount,
+          validatedSubtotal: subtotal,
+        });
+        setPromoError('');
+      } catch (err) {
+        if ((err as { name?: string })?.name === 'AbortError') return;
+        // Network failure fallback: keep client-side percentage estimate accurate
+        if (appliedPromo.type === 'percentage') {
+          let newDiscount = Math.round(subtotal * (appliedPromo.value / 100));
+          if (appliedPromo.maxDiscount && newDiscount > appliedPromo.maxDiscount) {
+            newDiscount = appliedPromo.maxDiscount;
+          }
+          setAppliedPromo((prev) => (prev ? { ...prev, discountAmount: newDiscount, validatedSubtotal: subtotal } : null));
+        }
+      }
+    }, 300);
+
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [subtotal, appliedPromo]);
 
   const checkPromoMutation = useMutation({
     mutationFn: async (code: string) => {
@@ -64,7 +125,9 @@ export default function CartSummary({ subtotal, cartCount, isCartLoading, onChec
         type: data.discount_type === 'nominal' ? 'fixed' : 'percentage',
         value: data.discount_value,
         maxDiscount: data.max_discount,
+        minOrderValue: data.min_order_value ?? null,
         discountAmount: data.discount_amount,
+        validatedSubtotal: subtotal,
       });
       setPromoError('');
       toast.add({ type: 'success', title: 'Hore!', description: `Kode promo ${data.code} berhasil diterapkan.` });

@@ -5,7 +5,7 @@ import { Footer } from '@/components/layout/Footer';
 import { API_URL } from '@/lib/api';
 import { escapeJsonLd } from '@/lib/sanitize';
 import { STORE_NAME } from '@/lib/store-defaults';
-import { getServerSupabase } from '@/lib/supabase-server';
+import { getPublicServerSupabase } from '@/lib/supabase-server';
 import DetailClient from './components/DetailClient';
 
 export const revalidate = 300; // Revalidate every 5 minutes
@@ -14,7 +14,7 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 
 /** Lookup product by slug or UUID. If UUID, redirect to slug. */
 async function resolveProduct(idOrSlug: string) {
-  const supabase = await getServerSupabase();
+  const supabase = getPublicServerSupabase();
   const isUuid = UUID_RE.test(idOrSlug);
 
   if (isUuid) {
@@ -35,11 +35,11 @@ export async function generateMetadata({ params }: { params: Promise<{ id: strin
   const { id } = await params;
   if (!id) return { title: 'URL Tidak Valid' };
 
-  const supabase = await getServerSupabase();
+  const supabase = getPublicServerSupabase();
   const isUuid = UUID_RE.test(id);
   const query = isUuid
-    ? supabase.from('produk').select('nama_produk, deskripsi, slug').eq('id', id).single()
-    : supabase.from('produk').select('nama_produk, deskripsi, slug').eq('slug', id).single();
+    ? supabase.from('produk').select('nama_produk, deskripsi, slug, produk_varian(price)').eq('id', id).single()
+    : supabase.from('produk').select('nama_produk, deskripsi, slug, produk_varian(price)').eq('slug', id).single();
 
   const { data } = await query;
   if (!data) notFound();
@@ -49,6 +49,11 @@ export async function generateMetadata({ params }: { params: Promise<{ id: strin
   const description = data.deskripsi
     ? data.deskripsi.slice(0, data.deskripsi.lastIndexOf(' ', 150) > 80 ? data.deskripsi.lastIndexOf(' ', 150) : 150)
     : `Kue kering premium dari ${STORE_NAME}`;
+
+  const prices = ((data.produk_varian as Array<{ price: number }> | null) ?? [])
+    .map((v) => Number(v.price))
+    .filter((p) => Number.isFinite(p) && p > 0);
+  const minPrice = prices.length > 0 ? Math.min(...prices) : null;
 
   return {
     title,
@@ -65,7 +70,10 @@ export async function generateMetadata({ params }: { params: Promise<{ id: strin
       description,
     },
     alternates: { canonical: `/product/${slug}` },
-    other: { 'product:price:amount': '', 'product:price:currency': 'IDR' },
+    other: {
+      ...(minPrice !== null ? { 'product:price:amount': String(minPrice) } : {}),
+      'product:price:currency': 'IDR',
+    },
   };
 }
 
@@ -80,7 +88,7 @@ export default async function DetailPage({ params }: { params: Promise<{ id: str
 
   const productId = produkRes.data.id;
 
-  const supabase = await getServerSupabase();
+  const supabase = getPublicServerSupabase();
   const [varianRes, reviewsRes] = await Promise.all([
     supabase.from('produk_varian').select('*').eq('produk_id', productId),
     supabase.from('reviews').select('*').eq('produk_id', productId).order('created_at', { ascending: false }),
@@ -118,8 +126,7 @@ export default async function DetailPage({ params }: { params: Promise<{ id: str
   {
     const excludeIds = [productId, ...fpGrowthProducts.map(p => p.id)];
 
-    const supabaseFallback = await getServerSupabase();
-    const { data: randomRes } = await supabaseFallback
+    const { data: randomRes } = await supabase
       .from('produk')
       .select('id, nama_produk, slug')
       .not('id', 'in', `(${excludeIds.join(',')})`)
@@ -127,7 +134,7 @@ export default async function DetailPage({ params }: { params: Promise<{ id: str
 
     const fallbackIds = (randomRes || []).map(r => r.id);
     const { data: fallbackVariants } = fallbackIds.length > 0
-      ? await supabaseFallback.from('produk_varian').select('produk_id, price, img').in('produk_id', fallbackIds)
+      ? await supabase.from('produk_varian').select('produk_id, price, img').in('produk_id', fallbackIds)
       : { data: [] };
 
     fallbackProducts = (randomRes || []).map(rp => {
@@ -151,11 +158,17 @@ export default async function DetailPage({ params }: { params: Promise<{ id: str
     itemCondition: 'https://schema.org/NewCondition',
   }));
 
+  const primaryImage =
+    product.foto_2 ||
+    product.variants.find((v) => v.foto_2)?.foto_2 ||
+    product.variants.find((v) => v.img)?.img ||
+    undefined;
+
   const jsonLd = {
     '@context': 'https://schema.org',
     '@type': 'Product',
     name: product.nama_produk,
-    image: product.foto_2,
+    ...(primaryImage ? { image: primaryImage } : {}),
     description: product.deskripsi,
     brand: { '@type': 'Brand', name: 'DapoerDjawa' },
     sku: product.id,

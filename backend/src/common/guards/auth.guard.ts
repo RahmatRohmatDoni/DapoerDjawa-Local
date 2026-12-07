@@ -3,6 +3,8 @@ import {
   ExecutionContext,
   ForbiddenException,
   Injectable,
+  InternalServerErrorException,
+  Logger,
   UnauthorizedException,
 } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
@@ -12,6 +14,8 @@ import { ROLES_KEY } from '../decorators/roles.decorator';
 
 @Injectable()
 export class AuthGuard implements CanActivate {
+  private readonly logger = new Logger(AuthGuard.name);
+
   constructor(
     private supabase: SupabaseService,
     private reflector: Reflector,
@@ -25,19 +29,30 @@ export class AuthGuard implements CanActivate {
       throw new UnauthorizedException('Format authorization header tidak valid');
     }
     const token = authHeader.substring(7).trim();
+    if (!token) throw new UnauthorizedException('Token tidak valid');
+
     const { data: { user }, error } = await this.supabase.adminClient.auth.getUser(token);
     if (error || !user) throw new UnauthorizedException('Token tidak valid');
-    const { data: profile } = await this.supabase.adminClient
+
+    const { data: profile, error: profileError } = await this.supabase.adminClient
       .from('users')
       .select('role, nama_user, email')
       .eq('id_user', user.id)
-      .single();
-    request.user = { ...user, role: profile?.role, nama_user: profile?.nama_user };
+      .maybeSingle();
+
+    if (profileError) {
+      this.logger.error(`Failed to fetch user profile for ${user.id}: ${profileError.message}`);
+      throw new InternalServerErrorException('Gagal memverifikasi profil pengguna');
+    }
+
+    const normalizedRole = profile?.role ? String(profile.role).trim().toLowerCase() : undefined;
+    request.user = { ...user, role: normalizedRole, nama_user: profile?.nama_user };
+
     const requiredRoles = this.reflector.getAllAndOverride<string[]>(ROLES_KEY, [
       ctx.getHandler(),
       ctx.getClass(),
     ]);
-    if (requiredRoles?.length && (!profile?.role || !requiredRoles.includes(profile.role))) {
+    if (requiredRoles?.length && (!normalizedRole || !requiredRoles.includes(normalizedRole))) {
       throw new ForbiddenException('Akses ditolak — role tidak sesuai');
     }
     return true;

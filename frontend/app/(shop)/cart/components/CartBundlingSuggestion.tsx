@@ -72,6 +72,10 @@ export default function CartBundlingSuggestion({ cartProductNames, userId }: Car
       toast.add({ type: 'error', title: 'Belum Login', description: 'Silakan login terlebih dahulu.' });
       return;
     }
+    if (suggestion.stok <= 0) {
+      toast.add({ type: 'error', title: 'Stok Habis', description: `Stok ${suggestion.name} sedang kosong.` });
+      return;
+    }
 
     setAddingItemId(suggestion.variantId);
     try {
@@ -87,7 +91,11 @@ export default function CartBundlingSuggestion({ cartProductNames, userId }: Car
           toast.add({ type: 'error', title: 'Stok Tidak Cukup', description: `Stok ${suggestion.name} tersisa ${suggestion.stok - existingItem.qty} pcs lagi.` });
           return;
         }
-        const { error } = await supabase.from('cart_items').update({ qty: existingItem.qty + 1 }).eq('id', existingItem.id);
+        const { error } = await supabase
+          .from('cart_items')
+          .update({ qty: existingItem.qty + 1 })
+          .eq('id', existingItem.id)
+          .eq('user_id', userId);
         if (error) throw error;
       } else {
         const { error } = await supabase.from('cart_items').insert([{

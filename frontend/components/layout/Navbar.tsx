@@ -16,7 +16,8 @@ export default function Navbar() {
   const [scrolled, setScrolled] = useState(false);
 
   const isLoggedIn = !authLoading && !!user;
-  const canAccessDashboard = isLoggedIn && (role === 'owner' || role === 'admin');
+  const normalizedRole = role?.toLowerCase();
+  const canAccessDashboard = isLoggedIn && (normalizedRole === 'owner' || normalizedRole === 'admin');
   const userId = user?.id ?? null;
 
   // Close mobile menu on route change

@@ -53,12 +53,14 @@ export default function OrderDetailModal({ order, open, onOpenChange, onOrderUpd
 
   if (!order) return null;
 
-  const isUnpaid = ['draft', 'pending', 'unpaid'].includes(order.status?.toLowerCase() || '');
-  const isCancellable = ['draft', 'pending', 'paid', 'settlement', 'lunas'].includes(order.status?.toLowerCase() || '');
+  const normalizedStatus = (order.status || '').toLowerCase();
+  const isUnpaid = ['draft', 'pending', 'unpaid'].includes(normalizedStatus);
+  const canPay = isUnpaid && (order.grand_total || 0) > 0 && (order.order_items?.length || 0) > 0;
+  const isCancellable = ['draft', 'pending', 'paid'].includes(normalizedStatus);
 
   const handleCancelOrder = async () => {
     if (!order) return;
-    const isPaid = ['paid', 'settlement', 'lunas'].includes(order.status?.toLowerCase() || '');
+    const isPaid = normalizedStatus === 'paid';
     const confirmed = await confirm({
       title: isPaid ? 'Ajukan Pembatalan Pesanan?' : 'Batalkan Pesanan?',
       description: isPaid
@@ -298,14 +300,14 @@ export default function OrderDetailModal({ order, open, onOpenChange, onOrderUpd
             {isCancellable && (
               <button type="button" onClick={handleCancelOrder} disabled={isCancelling} className="w-full sm:w-auto px-6 py-2.5 md:py-3 border border-red-200 text-red-600 rounded-xl font-bold text-sm hover:bg-red-50 active:scale-[0.98] transition shadow-sm flex items-center justify-center gap-2 disabled:opacity-50">
                 {isCancelling ? <Loader2 className="w-4 h-4 animate-spin" /> : <X className="w-4 h-4" />}
-                {['paid', 'settlement', 'lunas'].includes(order.status?.toLowerCase() || '') ? 'Ajukan Pembatalan' : 'Batalkan Pesanan'}
+                {normalizedStatus === 'paid' ? 'Ajukan Pembatalan' : 'Batalkan Pesanan'}
               </button>
             )}
             <button type="button" onClick={handleDownloadInvoice} className="w-full sm:w-auto px-6 py-2.5 md:py-3 border border-gray-300 text-gray-700 rounded-xl font-bold text-sm hover:bg-gray-50 active:scale-[0.98] transition shadow-sm flex items-center justify-center gap-2">
               <Download className="w-4 h-4" /> Unduh Invoice
             </button>
             <button type="button" onClick={() => handleOpenChange(false)} className="w-full sm:w-auto px-6 py-2.5 md:py-3 bg-gray-100 text-gray-700 rounded-xl font-bold text-sm hover:bg-gray-200 active:scale-[0.98] transition shadow-sm">Tutup</button>
-            {isUnpaid && <Link href={`/checkout?order_id=${order.id}`} className="w-full sm:w-auto px-6 py-2.5 md:py-3 bg-black text-white rounded-xl font-bold text-sm hover:bg-gray-800 active:scale-[0.98] transition shadow-sm flex items-center justify-center gap-2"><CreditCard className="w-4 h-4" /> Lanjutkan Pembayaran</Link>}
+            {canPay && <Link href={`/checkout?order_id=${order.id}`} className="w-full sm:w-auto px-6 py-2.5 md:py-3 bg-black text-white rounded-xl font-bold text-sm hover:bg-gray-800 active:scale-[0.98] transition shadow-sm flex items-center justify-center gap-2"><CreditCard className="w-4 h-4" /> Lanjutkan Pembayaran</Link>}
           </div>
         </div>
       </DialogContent>

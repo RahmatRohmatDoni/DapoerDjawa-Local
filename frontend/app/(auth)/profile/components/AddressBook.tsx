@@ -157,9 +157,12 @@ export default function AddressBook() {
     try {
       const sanitizedForm = {
         ...form,
-        recipient_name: sanitizeInput(form.recipient_name),
-        street: sanitizeInput(form.street),
-        destination_label: sanitizeInput(form.destination_label),
+        label: sanitizeInput(form.label).slice(0, 50) || 'Rumah',
+        recipient_name: sanitizeInput(form.recipient_name).slice(0, 100),
+        phone: form.phone.trim().slice(0, 20),
+        street: sanitizeInput(form.street).slice(0, 500),
+        postal_code: form.postal_code.trim().slice(0, 10),
+        destination_label: sanitizeInput(form.destination_label).slice(0, 200),
       };
 
       if (editingId) {
@@ -268,20 +271,20 @@ export default function AddressBook() {
           </div>
           <div>
             <label className="text-xs font-semibold text-gray-500">Nama Penerima</label>
-            <input value={form.recipient_name} onChange={(e) => setForm({ ...form, recipient_name: e.target.value })} className="mt-1 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-black focus:outline-none focus:ring-1 focus:ring-black" placeholder="Nama lengkap penerima" />
+            <input value={form.recipient_name} maxLength={100} onChange={(e) => setForm({ ...form, recipient_name: e.target.value })} className="mt-1 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-black focus:outline-none focus:ring-1 focus:ring-black" placeholder="Nama lengkap penerima" />
           </div>
           <div>
             <label className="text-xs font-semibold text-gray-500">Nomor HP</label>
-            <input value={form.phone} onChange={(e) => setForm({ ...form, phone: e.target.value })} className="mt-1 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-black focus:outline-none focus:ring-1 focus:ring-black" placeholder="08xxxxxxxxxx" />
+            <input value={form.phone} maxLength={20} onChange={(e) => setForm({ ...form, phone: e.target.value })} className="mt-1 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-black focus:outline-none focus:ring-1 focus:ring-black" placeholder="08xxxxxxxxxx" />
           </div>
           <div>
             <label className="text-xs font-semibold text-gray-500">Alamat Lengkap</label>
-            <textarea value={form.street} onChange={(e) => setForm({ ...form, street: e.target.value })} rows={2} className="mt-1 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-black focus:outline-none focus:ring-1 focus:ring-black resize-none" placeholder="Jl. Merdeka No. 123, RT/RW..." />
+            <textarea value={form.street} maxLength={500} onChange={(e) => setForm({ ...form, street: e.target.value })} rows={2} className="mt-1 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-black focus:outline-none focus:ring-1 focus:ring-black resize-none" placeholder="Jl. Merdeka No. 123, RT/RW..." />
           </div>
           <div className="grid grid-cols-2 gap-3">
             <div>
               <label className="text-xs font-semibold text-gray-500">Kode Pos</label>
-              <input value={form.postal_code} onChange={(e) => setForm({ ...form, postal_code: e.target.value })} maxLength={5} className="mt-1 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-black focus:outline-none focus:ring-1 focus:ring-black" placeholder="76114" />
+              <input value={form.postal_code} onChange={(e) => setForm({ ...form, postal_code: e.target.value })} maxLength={10} className="mt-1 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-black focus:outline-none focus:ring-1 focus:ring-black" placeholder="76114" />
             </div>
           </div>
           <div className="relative" ref={destDropdownRef}>

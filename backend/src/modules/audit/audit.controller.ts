@@ -16,9 +16,11 @@ export class AuditController {
     @Query('limit') limit?: string,
     @Query('entity_type') entityType?: string,
   ) {
+    const safePage = Math.max(1, Number(page) || 1);
+    const safeLimit = Math.min(100, Math.max(1, Number(limit) || 50));
     return this.auditService.getLogs({
-      page: page ? parseInt(page, 10) : 1,
-      limit: limit ? parseInt(limit, 10) : 50,
+      page: safePage,
+      limit: safeLimit,
       entity_type: entityType,
     });
   }

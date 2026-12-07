@@ -73,10 +73,10 @@ describe('FP-Growth Engine', () => {
       }
     });
 
-    it('calculates lift > 0', () => {
+    it('calculates lift > 1.0', () => {
       const result = runFpGrowth(transactions, 0.15, 0.3)!;
       for (const rule of result.rules) {
-        expect(rule.lift).toBeGreaterThan(0);
+        expect(rule.lift).toBeGreaterThan(1.0);
       }
     });
 
@@ -118,14 +118,19 @@ describe('FP-Growth Engine', () => {
       expect(highCount).toBeLessThanOrEqual(lowCount);
     });
 
-    it('handles duplicate items in a single transaction without crashing', () => {
+    it('deduplicates duplicate items in a single transaction cleanly', () => {
       const dupes = [
         ['Nastar Classic', 'Nastar Classic', 'Kastengel Keju'],
         ['Nastar Classic', 'Kastengel Keju'],
+        ['Putri Salju'],
       ];
       const result = runFpGrowth(dupes, 0.5, 0.3);
-      // Must not throw — result can be null or valid
-      expect(result === null || typeof result === 'object').toBe(true);
+      expect(result).not.toBeNull();
+      for (const rule of result!.rules) {
+        expect(rule.confidence).toBeLessThanOrEqual(1);
+        expect(rule.support).toBeLessThanOrEqual(1);
+        expect(rule.product_a).not.toBe(rule.product_b);
+      }
     });
 
     it('handles transactions where all items are unique across baskets', () => {

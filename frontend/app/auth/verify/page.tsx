@@ -7,6 +7,7 @@ import { Loader2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { toast } from '@/components/ui/toast';
 import OtpInput, { type OtpInputRef } from '@/components/ui/OtpInput';
+import { API_URL } from '@/lib/api';
 import { supabase } from '@/lib/supabase';
 
 const OTP_LENGTH = 6;
@@ -40,12 +41,12 @@ function VerifyContent() {
       }
 
       // Enforce gmail.com only - reject workspace/custom domains
-      if (!user.email.endsWith('@gmail.com')) {
+      if (!user.email.trim().toLowerCase().endsWith('@gmail.com')) {
         toast.add({ type: 'error', title: 'Email Tidak Diizinkan', description: 'Hanya akun @gmail.com yang dapat mendaftar.' });
         // Delete rejected OAuth user from auth.users via backend
         const { data: { session } } = await supabase.auth.getSession();
         if (session?.access_token) {
-          await fetch(`${process.env.NEXT_PUBLIC_API_URL}/auth/reject-oauth`, {
+          await fetch(`${API_URL}/auth/reject-oauth`, {
             method: 'DELETE',
             headers: { Authorization: `Bearer ${session.access_token}` },
           }).catch(() => {});
@@ -111,12 +112,27 @@ function VerifyContent() {
     // Verifikasi berhasil, buat profil user di tabel users
     const { data: { user } } = await supabase.auth.getUser();
     if (user) {
-      await supabase.from('users').upsert({
+      const rawName =
+        user.user_metadata?.full_name ||
+        user.user_metadata?.name ||
+        user.email?.split('@')[0] ||
+        'Pengguna';
+      const safeName = String(rawName).trim().slice(0, 100) || 'Pengguna';
+      const { error: upsertError } = await supabase.from('users').upsert({
         id_user: user.id,
         email: user.email,
-        nama_user: user.user_metadata?.full_name || user.user_metadata?.name || user.email?.split('@')[0] || 'Pengguna',
+        nama_user: safeName,
         role: 'user',
       }, { onConflict: 'id_user' });
+      if (upsertError) {
+        toast.add({
+          type: 'error',
+          title: 'Gagal Menyimpan Profil',
+          description: 'Terjadi kesalahan saat menyimpan profil akun. Silakan coba lagi.',
+        });
+        setIsVerifying(false);
+        return;
+      }
     }
 
     toast.add({ type: 'success', title: 'Verifikasi Berhasil!', description: 'Selamat datang di DapoerDjawa!' });

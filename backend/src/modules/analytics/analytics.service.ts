@@ -1,3 +1,5 @@
+import * as crypto from 'crypto';
+
 import { BadRequestException, HttpException, HttpStatus, Injectable, Logger } from '@nestjs/common';
 
 import { SupabaseService } from '../../config/supabase.config';
@@ -7,6 +9,8 @@ import { runFpGrowth } from './fp-growth.engine';
 const EMPTY_RESULT = { success: true, recommendations: [], source: 'none' };
 const MONTH_NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Ags', 'Sep', 'Okt', 'Nov', 'Des'];
 const MS_PER_DAY = 86400000;
+const PAGE_SIZE = 1000;
+const MAX_FP_GROWTH_TRANSACTIONS = 10_000;
 
 function emptyPeriod() {
   return { revenue: 0, orders: 0 };
@@ -95,12 +99,12 @@ export class AnalyticsService {
       const lowerName = trimmedName.toLowerCase();
       const escapedName = trimmedName.replace(/[%_\\]/g, '\\$&');
 
-      // Fetch 2-itemset and 3-itemset rules in parallel
+      // Fetch 2-itemset (case-insensitive exact) and 3-itemset rules in parallel
       const [rules2Result, rules3Result] = await Promise.all([
         supabase
           .from('fp_growth_rules')
-          .select('product_b, product_c, support, confidence, lift')
-          .eq('product_a', trimmedName)
+          .select('product_a, product_b, product_c, support, confidence, lift')
+          .ilike('product_a', escapedName)
           .order('confidence', { ascending: false })
           .limit(10),
         supabase
@@ -112,7 +116,7 @@ export class AnalyticsService {
           .limit(10),
       ]);
 
-      const { data: rules2, error: err2 } = rules2Result;
+      const { data: rules2Raw, error: err2 } = rules2Result;
       const { data: rules3Raw } = rules3Result;
 
       if (err2) {
@@ -120,13 +124,18 @@ export class AnalyticsService {
         return EMPTY_RESULT;
       }
 
+      // Ensure exact case-insensitive product name match for 2-itemsets
+      const rules2 = (rules2Raw || []).filter((r) =>
+        !r.product_a || r.product_a.trim().toLowerCase() === lowerName,
+      );
+
       // Filter 3-itemset: ensure exact product name match (not substring)
       const rules3 = (rules3Raw || []).filter((r) => {
         const parts = r.product_a.split(',').map((s: string) => s.trim().toLowerCase());
         return parts.includes(lowerName);
       });
 
-      const allRules = [...(rules2 || []), ...rules3];
+      const allRules = [...rules2, ...rules3];
       if (!allRules.length) return EMPTY_RESULT;
 
       // Deduplicate: keep highest confidence per recommended product
@@ -232,14 +241,14 @@ export class AnalyticsService {
       });
 
       // Prefer rules where all antecedents are already in the cart, then sort by confidence
+      // Do NOT slice to 6 before filtering out-of-stock variants so in-stock items aren't crowded out
       const uniqueRules = Array.from(bestRuleMap.values())
         .sort((a, b) => {
           const aAll = a.product_a.split(',').every((s: string) => cartNameSet.has(s.trim().toLowerCase())) ? 1 : 0;
           const bAll = b.product_a.split(',').every((s: string) => cartNameSet.has(s.trim().toLowerCase())) ? 1 : 0;
           if (aAll !== bAll) return bAll - aAll;
           return b.confidence - a.confidence;
-        })
-        .slice(0, 6);
+        });
 
       const recommendedNames = uniqueRules.map((r) => r.product_b);
       const { data: produkData } = await supabase
@@ -276,13 +285,50 @@ export class AnalyticsService {
             becauseOf: rule.product_a,
           };
         })
-        .filter(Boolean);
+        .filter(Boolean)
+        .slice(0, 6);
 
       return { success: true, recommendations, source: 'fp-growth' };
     } catch (err: unknown) {
       this.logger.error('Batch Recommendation Exception:', err instanceof Error ? err.message : 'Internal Server Error');
       return EMPTY_RESULT;
     }
+  }
+
+  private async fetchDeliveredOrdersForDashboard(sinceIso?: string) {
+    const supabase = this.supabaseService.adminClient;
+    const allOrders: Array<{
+      id: string;
+      grand_total: number | string | null;
+      created_at: string;
+      order_items: unknown;
+    }> = [];
+
+    let from = 0;
+    while (true) {
+      let query = supabase
+        .from('orders')
+        .select('id, grand_total, created_at, order_items(product_name, price, qty)')
+        .eq('status', 'delivered')
+        .order('created_at', { ascending: true })
+        .order('id', { ascending: true })
+        .range(from, from + PAGE_SIZE - 1);
+
+      if (sinceIso) {
+        query = query.gte('created_at', sinceIso);
+      }
+
+      const { data, error } = await query;
+      if (error) {
+        throw new HttpException('Gagal mengambil data pesanan', HttpStatus.INTERNAL_SERVER_ERROR);
+      }
+      if (!data?.length) break;
+      allOrders.push(...data);
+      if (data.length < PAGE_SIZE) break;
+      from += PAGE_SIZE;
+    }
+
+    return allOrders;
   }
 
   /**
@@ -292,7 +338,9 @@ export class AnalyticsService {
    */
   async getDashboardStats(timeframe?: string): Promise<DashboardStats> {
     try {
-      const cacheKey = `dash:${timeframe || 'all'}`;
+      const normalizedTimeframe: 'thisMonth' | 'thisYear' | 'all' =
+        timeframe === 'thisMonth' || timeframe === 'thisYear' ? timeframe : 'all';
+      const cacheKey = `dash:${normalizedTimeframe}`;
       const cached = this.dashboardCache.get<DashboardStats>(cacheKey);
       if (cached) return cached;
 
@@ -301,28 +349,23 @@ export class AnalyticsService {
       const now = new Date();
       const firstDayOfMonth = new Date(now.getFullYear(), now.getMonth(), 1);
       const firstDayOfYear = new Date(now.getFullYear(), 0, 1);
-
-      let ordersQuery = supabase
-        .from('orders')
-        .select('id, grand_total, created_at, order_items(product_name, price, qty)')
-        .eq('status', 'delivered');
-
-      if (timeframe === 'thisMonth') {
-        ordersQuery = ordersQuery.gte('created_at', firstDayOfMonth.toISOString());
-      } else if (timeframe === 'thisYear') {
-        ordersQuery = ordersQuery.gte('created_at', firstDayOfYear.toISOString());
-      }
+      const sinceIso =
+        normalizedTimeframe === 'thisMonth'
+          ? firstDayOfMonth.toISOString()
+          : normalizedTimeframe === 'thisYear'
+            ? firstDayOfYear.toISOString()
+            : undefined;
 
       const [
+        orders,
         { count: totalProductsCount },
-        { data: orders, error },
         { data: rulesData },
         { data: variantsData, error: variantError },
       ] = await Promise.all([
+        this.fetchDeliveredOrdersForDashboard(sinceIso),
         supabase
           .from('produk')
           .select('*', { count: 'exact', head: true }),
-        ordersQuery,
         supabase
           .from('fp_growth_rules')
           .select('product_a, product_b, product_c, support, confidence, lift')
@@ -333,26 +376,8 @@ export class AnalyticsService {
       ]);
 
       if (variantError) this.logger.error('Error ambil relasi produk_varian:', variantError.message);
-      if (error) throw new HttpException('Gagal mengambil data pesanan', HttpStatus.INTERNAL_SERVER_ERROR);
 
       const totalProducts = totalProductsCount || 0;
-
-      if (!orders?.length) {
-        return {
-          success: true,
-          totalRevenue: 0,
-          totalOrders: 0,
-          totalProducts,
-          chartData: { today: [], last7: [], last30: [], thisMonth: [], thisYear: [], allTime: [] },
-          periodStats: {
-            today: emptyPeriod(), last7: emptyPeriod(), last30: emptyPeriod(),
-            thisMonth: emptyPeriod(), thisYear: emptyPeriod(), allTime: emptyPeriod(),
-          },
-          topProducts: [],
-          activeRulesCount: 0,
-          fpGrowthRules: [],
-        };
-      }
 
       const imageMap = new Map<string, string>();
       variantsData?.forEach((variant: { img?: string | null; produk?: { nama_produk?: string } | { nama_produk?: string }[] | null }) => {
@@ -363,6 +388,37 @@ export class AnalyticsService {
           if (!imageMap.has(cleanName)) imageMap.set(cleanName, variant.img);
         }
       });
+
+      const fpGrowthRules = (rulesData || []).map((rule) => {
+        // Untuk 3-itemset, product_a = "Produk1, Produk2" (comma-separated)
+        // Split untuk lookup image masing-masing
+        const antecedents = rule.product_a.split(', ').map((s: string) => s.trim());
+        return {
+          ...rule,
+          image_a: imageMap.get(antecedents[0].toLowerCase()),
+          image_b: imageMap.get(rule.product_b.trim().toLowerCase()),
+          image_c: antecedents[1] ? imageMap.get(antecedents[1].toLowerCase()) : null,
+        };
+      });
+
+      if (!orders.length) {
+        const emptyStats: DashboardStats = {
+          success: true,
+          totalRevenue: 0,
+          totalOrders: 0,
+          totalProducts,
+          chartData: { today: [], last7: [], last30: [], thisMonth: [], thisYear: [], allTime: [] },
+          periodStats: {
+            today: emptyPeriod(), last7: emptyPeriod(), last30: emptyPeriod(),
+            thisMonth: emptyPeriod(), thisYear: emptyPeriod(), allTime: emptyPeriod(),
+          },
+          topProducts: [],
+          activeRulesCount: fpGrowthRules.length,
+          fpGrowthRules,
+        };
+        this.dashboardCache.set(cacheKey, emptyStats, 30000);
+        return emptyStats;
+      }
 
       let totalRevenue = 0;
       const productCounts: Record<string, { nama: string; terjual: number; harga: string }> = {};
@@ -402,7 +458,7 @@ export class AnalyticsService {
         if (date >= startOfMonth) { periodAcc.thisMonth.revenue += revenue; periodAcc.thisMonth.orders += 1; }
         if (date >= startOfYear) { periodAcc.thisYear.revenue += revenue; periodAcc.thisYear.orders += 1; }
 
-        const dayKey = date.toISOString().split('T')[0];
+        const dayKey = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
         const dayLabel = `${date.getDate()} ${MONTH_NAMES[date.getMonth()]}`;
         if (!dailyMap.has(dayKey)) dailyMap.set(dayKey, { label: dayLabel, revenue: 0, orders: 0, rawDate: date });
         dailyMap.get(dayKey)!.revenue += revenue;
@@ -444,18 +500,6 @@ export class AnalyticsService {
         .slice(0, 5)
         .map((p) => ({ ...p, gambar: imageMap.get(p.nama.trim().toLowerCase()) }));
 
-      const fpGrowthRules = (rulesData || []).map((rule) => {
-        // Untuk 3-itemset, product_a = "Produk1, Produk2" (comma-separated)
-        // Split untuk lookup image masing-masing
-        const antecedents = rule.product_a.split(', ').map((s: string) => s.trim());
-        return {
-          ...rule,
-          image_a: imageMap.get(antecedents[0].toLowerCase()),
-          image_b: imageMap.get(rule.product_b.trim().toLowerCase()),
-          image_c: antecedents[1] ? imageMap.get(antecedents[1].toLowerCase()) : null,
-        };
-      });
-
       const statsResult = {
         success: true,
         totalRevenue,
@@ -480,6 +524,7 @@ export class AnalyticsService {
       this.dashboardCache.set(cacheKey, statsResult, 30000);
       return statsResult;
     } catch (err: unknown) {
+      if (err instanceof HttpException) throw err;
       this.logger.error('Dashboard Exception:', err instanceof Error ? err.message : 'Internal Server Error');
       throw new HttpException('Gagal memuat dashboard analitik', HttpStatus.INTERNAL_SERVER_ERROR);
     }
@@ -487,59 +532,84 @@ export class AnalyticsService {
 
   /**
    * Run FP-Growth algorithm on delivered orders and persist association rules to DB.
-   * @param minSupport - Minimum support threshold (default 0.05 = 5%)
-   * @param minConfidence - Minimum confidence threshold (default 0.4 = 40%)
+   * @param minSupport - Minimum support threshold (default 0.03 = 3%)
+   * @param minConfidence - Minimum confidence threshold (default 0.5 = 50%)
    * @returns Process data for visualization, or null when no rules generated
    */
   async generateFpGrowthRules(minSupport = 0.03, minConfidence = 0.5) {
     try {
       const supabase = this.supabaseService.adminClient;
+      const allBaskets: string[][] = [];
+      let totalDeliveredOrders = 0;
 
-      const { data: orders, error } = await supabase
-        .from('orders')
-        .select('id, order_items(product_name)')
-        .eq('status', 'delivered');
+      let from = 0;
+      while (true) {
+        const { data: batch, error } = await supabase
+          .from('orders')
+          .select('id, order_items(product_name)')
+          .eq('status', 'delivered')
+          .order('id', { ascending: true })
+          .range(from, from + PAGE_SIZE - 1);
 
-      if (error) throw new Error(`Supabase error: ${error.message}`);
-      if (!orders?.length) {
+        if (error) throw new Error(`Supabase error: ${error.message}`);
+        if (!batch?.length) break;
+
+        totalDeliveredOrders += batch.length;
+        for (const order of batch) {
+          const items = order.order_items as unknown as Array<{ product_name: string }>;
+          if (!Array.isArray(items) || !items.length) continue;
+          const uniqueItems = Array.from(new Set(items.map((item) => item.product_name).filter(Boolean)));
+          if (uniqueItems.length > 0) {
+            allBaskets.push(uniqueItems);
+            if (allBaskets.length > MAX_FP_GROWTH_TRANSACTIONS) {
+              throw new BadRequestException(
+                'Terlalu banyak transaksi. Maksimum 10.000 transaksi untuk analisis FP-Growth.',
+              );
+            }
+          }
+        }
+
+        if (batch.length < PAGE_SIZE) break;
+        from += PAGE_SIZE;
+      }
+
+      if (!totalDeliveredOrders) {
         this.logger.warn('FP-Growth: No delivered orders found');
         return { success: true, totalRules: 0, processData: null, message: 'Tidak ada pesanan dengan status delivered' };
       }
 
-      this.logger.log(`FP-Growth: Processing ${orders.length} delivered orders`);
-
-      const allBaskets: string[][] = orders.map((order) => {
-        const items = order.order_items as unknown as Array<{ product_name: string }>;
-        return Array.from(new Set(items.map((item) => item.product_name)));
-      }).filter((basket) => basket.length > 0);
-
-      if (allBaskets.length > 10_000) {
-        throw new BadRequestException(
-          'Terlalu banyak transaksi. Maksimum 10.000 transaksi untuk analisis FP-Growth.',
-        );
-      }
+      this.logger.log(`FP-Growth: Processing ${totalDeliveredOrders} delivered orders (${allBaskets.length} non-empty baskets)`);
 
       const result = runFpGrowth(allBaskets, minSupport, minConfidence);
-      if (!result) return { success: true, totalRules: 0, processData: null };
+      const finalRules = result?.rules ?? [];
+      const processData = result?.processData ?? null;
 
-      const { rules: finalRules, processData } = result;
-
-      if (finalRules.length) {
-        const batchId = new Date().toISOString();
+      if (finalRules.length > 0) {
+        const batchId = `${Date.now()}-${crypto.randomBytes(4).toString('hex')}`;
         const rulesWithBatch = finalRules.map((r) => ({ ...r, batch_id: batchId }));
 
-        // Atomic swap: delete old rules first, then insert new ones
-        // Use a single batch_id to track this generation
+        // Insert new batch FIRST so an insert failure never wipes existing live recommendations
+        const { error: insertError } = await supabase.from('fp_growth_rules').insert(rulesWithBatch);
+        if (insertError) throw new Error(insertError.message);
+
+        // Delete older batches (including legacy rows with null batch_id)
+        const { error: deleteError } = await supabase
+          .from('fp_growth_rules')
+          .delete()
+          .or(`batch_id.neq.${batchId},batch_id.is.null`);
+        if (deleteError) {
+          this.logger.error('Failed to delete old FP-Growth rules:', deleteError.message);
+          throw new Error(`Delete old rules failed: ${deleteError.message}`);
+        }
+      } else {
         const { error: deleteError } = await supabase
           .from('fp_growth_rules')
           .delete()
           .not('id', 'is', null);
         if (deleteError) {
-          this.logger.error('Failed to delete old FP-Growth rules:', deleteError.message);
+          this.logger.error('Failed to clear stale FP-Growth rules:', deleteError.message);
           throw new Error(`Delete old rules failed: ${deleteError.message}`);
         }
-        const { error: insertError } = await supabase.from('fp_growth_rules').insert(rulesWithBatch);
-        if (insertError) throw new Error(insertError.message);
       }
 
       this.recommendationCache.clear();
@@ -547,6 +617,7 @@ export class AnalyticsService {
 
       return { success: true, totalRules: finalRules.length, processData };
     } catch (error: unknown) {
+      if (error instanceof HttpException) throw error;
       this.logger.error('FP-Growth Error:', error instanceof Error ? error.message : 'Terjadi kesalahan');
       throw new HttpException('Gagal generate rule FP-Growth', HttpStatus.INTERNAL_SERVER_ERROR);
     }

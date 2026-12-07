@@ -8,7 +8,7 @@ const pageDescription =
   `${STORE_NAME} adalah toko kue kering rumahan di Balikpapan, Kalimantan Timur. Berdiri sejak 2020, menyajikan 12 varian kue kering premium dari bahan baku lokal tanpa pengawet buatan.`;
 
 export const metadata: Metadata = {
-  title: pageTitle,
+  title: { absolute: pageTitle },
   description: pageDescription,
   alternates: { canonical: '/tentang' },
   openGraph: {

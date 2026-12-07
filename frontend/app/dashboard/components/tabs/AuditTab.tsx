@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { ChevronLeft, ChevronRight, Loader2 } from 'lucide-react';
+import { AlertCircle, ChevronLeft, ChevronRight, Loader2, RefreshCw } from 'lucide-react';
 import { supabase } from '@/lib/supabase';
 import { API_URL } from '@/lib/api';
 import { Button } from '@/components/ui/button';
@@ -61,24 +61,40 @@ const ENTITY_FILTERS = [
 
 const ITEMS_PER_PAGE = 20;
 
+function formatDetailValue(value: unknown): string {
+  if (value === null || value === undefined) return '-';
+  if (typeof value === 'object') {
+    try {
+      return JSON.stringify(value);
+    } catch {
+      return String(value);
+    }
+  }
+  return String(value);
+}
+
 function formatDetails(details: Record<string, unknown>): string {
   if (!details || Object.keys(details).length === 0) return '-';
   return Object.entries(details)
-    .map(([k, v]) => `${k}: ${v}`)
+    .map(([k, v]) => `${k}: ${formatDetailValue(v)}`)
     .join(', ');
 }
 
 export default function AuditTab() {
   const [logs, setLogs] = useState<AuditLog[]>([]);
   const [isLoading, setIsLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [reloadKey, setReloadKey] = useState(0);
   const [currentPage, setCurrentPage] = useState(1);
   const [totalPages, setTotalPages] = useState(1);
   const [total, setTotal] = useState(0);
   const [entityFilter, setEntityFilter] = useState('');
 
   useEffect(() => {
+    let isMounted = true;
     const fetchLogs = async () => {
       setIsLoading(true);
+      setError(null);
       try {
         const { data: { session } } = await supabase.auth.getSession();
         const params = new URLSearchParams({
@@ -92,19 +108,28 @@ export default function AuditTab() {
             ...(session?.access_token ? { Authorization: `Bearer ${session.access_token}` } : {}),
           },
         });
-        if (!res.ok) throw new Error('Gagal memuat log');
+        if (!res.ok) {
+          const errBody = await res.json().catch(() => ({}));
+          throw new Error(errBody.error || errBody.message || 'Gagal memuat log aktivitas');
+        }
         const result: AuditResponse = await res.json();
-        setLogs(result.data);
-        setTotalPages(result.totalPages);
-        setTotal(result.total);
-      } catch {
+        if (!isMounted) return;
+        setLogs(result.data ?? []);
+        setTotalPages(Math.max(1, result.totalPages ?? 1));
+        setTotal(result.total ?? 0);
+      } catch (err: unknown) {
+        if (!isMounted) return;
         setLogs([]);
+        setTotal(0);
+        setTotalPages(1);
+        setError(err instanceof Error ? err.message : 'Gagal memuat log aktivitas');
       } finally {
-        setIsLoading(false);
+        if (isMounted) setIsLoading(false);
       }
     };
     void fetchLogs();
-  }, [currentPage, entityFilter]);
+    return () => { isMounted = false; };
+  }, [currentPage, entityFilter, reloadKey]);
 
   return (
     <div className="bg-white border border-gray-200 rounded-xl shadow-sm overflow-hidden">
@@ -133,6 +158,14 @@ export default function AuditTab() {
       {isLoading ? (
         <div className="flex items-center justify-center py-20">
           <Loader2 className="w-6 h-6 animate-spin text-gray-400" />
+        </div>
+      ) : error ? (
+        <div className="flex flex-col items-center justify-center py-16 px-4 text-center">
+          <AlertCircle className="w-8 h-8 text-red-500 mb-2" />
+          <p className="text-sm text-red-600 mb-3">{error}</p>
+          <Button variant="outline" size="sm" onClick={() => setReloadKey((k) => k + 1)} className="gap-1.5">
+            <RefreshCw className="w-3.5 h-3.5" /> Coba Lagi
+          </Button>
         </div>
       ) : logs.length === 0 ? (
         <div className="text-center py-20 text-gray-500 text-sm">Belum ada log aktivitas</div>

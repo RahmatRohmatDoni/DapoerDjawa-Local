@@ -1,12 +1,16 @@
+import * as crypto from 'crypto';
+
 import { Test, TestingModule } from '@nestjs/testing';
 import { ConfigService } from '@nestjs/config';
 import {
   BadGatewayException,
   BadRequestException,
   ConflictException,
+  ForbiddenException,
   NotFoundException,
 } from '@nestjs/common';
 
+import { BiteshipController } from './biteship.controller';
 import { BiteshipService } from './biteship.service';
 import { SupabaseService } from '../../config/supabase.config';
 import { AuditService } from '../audit/audit.service';
@@ -238,6 +242,60 @@ describe('BiteshipService', () => {
 
       await expect(service.createOrder('order-1')).rejects.toThrow(BadRequestException);
     });
+
+    it('should rollback shipment_requested_at when Biteship response is missing order ID', async () => {
+      const rollbackIs = jest.fn().mockResolvedValue({ error: null });
+      let ordersCallCount = 0;
+      mockFrom.mockImplementation(() => {
+        ordersCallCount++;
+        if (ordersCallCount === 1) {
+          return {
+            select: jest.fn().mockReturnValue({
+              eq: jest.fn().mockReturnValue({
+                maybeSingle: jest.fn().mockResolvedValue({ data: validOrder, error: null }),
+              }),
+            }),
+          };
+        }
+        return {
+          update: jest.fn().mockReturnValue({
+            eq: jest.fn().mockReturnValue({
+              is: rollbackIs,
+            }),
+          }),
+        };
+      });
+      mockRpc.mockResolvedValue({ data: true, error: null });
+
+      (global.fetch as jest.Mock).mockResolvedValue({
+        ok: true,
+        json: jest.fn().mockResolvedValue({ status: 'confirmed' }), // missing id/order_id
+      });
+
+      await expect(service.createOrder('order-1')).rejects.toThrow(BadGatewayException);
+      expect(rollbackIs).toHaveBeenCalledWith('biteship_order_id', null);
+    });
+
+    it('should await auditService.log when caller is provided', async () => {
+      mockOrderFetch(validOrder);
+      mockRpc.mockResolvedValue({ data: true, error: null });
+
+      (global.fetch as jest.Mock).mockResolvedValue({
+        ok: true,
+        json: jest.fn().mockResolvedValue({
+          id: 'BS-123',
+          status: 'confirmed',
+          courier: { waybill_id: 'AWB-1' },
+        }),
+      });
+
+      await service.createOrder('order-1', { id: 'admin-1', email: 'a@b.com', role: 'admin' });
+      expect(mockAuditService.log).toHaveBeenCalledWith(expect.objectContaining({
+        user_id: 'admin-1',
+        entity_id: 'order-1',
+        action: 'update_order_status',
+      }));
+    });
   });
 
   // ───── handleWebhook ─────
@@ -425,7 +483,15 @@ describe('BiteshipService', () => {
       expect(result.tracking_number).toBe('JNE-WAYBILL-999');
     });
 
-    it('should verify webhook payload via Biteship API when signature header is absent', async () => {
+    it('should verify webhook payload via Biteship API and prefer authoritative API waybill over payload', async () => {
+      mockFrom.mockReturnValue({
+        select: jest.fn().mockReturnValue({
+          eq: jest.fn().mockReturnValue({
+            maybeSingle: jest.fn().mockResolvedValue({ data: { id: 'order-1' }, error: null }),
+          }),
+        }),
+      });
+
       (global.fetch as jest.Mock).mockResolvedValue({
         ok: true,
         json: jest.fn().mockResolvedValue({
@@ -438,10 +504,28 @@ describe('BiteshipService', () => {
       const verified = await service.verifyWebhookViaApi({
         order_id: 'BS-123',
         status: 'picked',
+        courier_waybill_id: 'SPOOFED-WAYBILL',
+        waybill_id: 'SPOOFED-WAYBILL-2',
       });
 
       expect(verified.status).toBe('delivered');
       expect(verified.courier_waybill_id).toBe('API-WAYBILL-777');
+      expect(verified.waybill_id).toBeUndefined();
+    });
+
+    it('should reject verifyWebhookViaApi without calling Biteship API if order_id does not exist locally', async () => {
+      mockFrom.mockReturnValue({
+        select: jest.fn().mockReturnValue({
+          eq: jest.fn().mockReturnValue({
+            maybeSingle: jest.fn().mockResolvedValue({ data: null, error: null }),
+          }),
+        }),
+      });
+
+      await expect(
+        service.verifyWebhookViaApi({ order_id: 'BS-UNKNOWN', status: 'delivered' }),
+      ).rejects.toThrow(ForbiddenException);
+      expect(global.fetch).not.toHaveBeenCalled();
     });
   });
 
@@ -509,7 +593,7 @@ describe('BiteshipService', () => {
         };
       });
 
-      await expect(service.trackPackage('AWB123', 'jne', 'user-999')).rejects.toThrow(BadRequestException);
+      await expect(service.trackPackage('AWB123', 'jne', 'user-999')).rejects.toThrow(ForbiddenException);
     });
 
     it('should allow admin to track any package', async () => {
@@ -555,6 +639,77 @@ describe('BiteshipService', () => {
 
       const url = (global.fetch as jest.Mock).mock.calls[0][0] as string;
       expect(url).toContain('/couriers/jne');
+    });
+
+    it.each([
+      ['J&T Express', '/couriers/jnt'],
+      ['Si Cepat', '/couriers/sicepat'],
+      ['Ninja Xpress', '/couriers/ninja'],
+      ['JNE-REG', '/couriers/jne'],
+      ['AnterAja', '/couriers/anteraja'],
+    ])('should normalize courier "%s" using getCourierCompany -> %s', async (courierInput, expectedPath) => {
+      (global.fetch as jest.Mock).mockResolvedValue({
+        ok: true,
+        json: jest.fn().mockResolvedValue({ success: true, history: [] }),
+      });
+
+      await service.trackPackage('AWB123', courierInput);
+      const url = (global.fetch as jest.Mock).mock.calls[0][0] as string;
+      expect(url).toContain(expectedPath);
+    });
+  });
+
+  // ───── BiteshipController webhook verification ─────
+
+  describe('BiteshipController.handleWebhook', () => {
+    const SECRET = 'biteship-webhook-secret-xyz';
+
+    function makeController(secret?: string) {
+      const mockService = {
+        verifyWebhookViaApi: jest.fn().mockImplementation(async (p) => p),
+        handleWebhook: jest.fn().mockResolvedValue({ success: true }),
+      };
+      const mockConfig = {
+        get: jest.fn((key: string) => (key === 'BITESHIP_WEBHOOK_SECRET' ? secret : undefined)),
+      };
+      const controller = new BiteshipController(
+        mockService as unknown as BiteshipService,
+        mockConfig as unknown as ConfigService,
+      );
+      return { controller, mockService };
+    }
+
+    it('accepts valid HMAC-SHA256 signature when BITESHIP_WEBHOOK_SECRET is configured', async () => {
+      const { controller, mockService } = makeController(SECRET);
+      const body = { order_id: 'BS-1', status: 'delivered' };
+      const hmac = crypto.createHmac('sha256', SECRET).update(JSON.stringify(body), 'utf8').digest('hex');
+
+      const res = await controller.handleWebhook(body, `sha256=${hmac}`);
+      expect(res).toEqual({ success: true });
+      expect(mockService.handleWebhook).toHaveBeenCalledWith(body);
+      expect(mockService.verifyWebhookViaApi).not.toHaveBeenCalled();
+    });
+
+    it('rejects missing signature header when BITESHIP_WEBHOOK_SECRET is configured (no fallback bypass)', async () => {
+      const { controller, mockService } = makeController(SECRET);
+      await expect(
+        controller.handleWebhook({ order_id: 'BS-1', status: 'delivered' }, undefined),
+      ).rejects.toThrow(ForbiddenException);
+      expect(mockService.verifyWebhookViaApi).not.toHaveBeenCalled();
+    });
+
+    it('rejects multibyte invalid signature cleanly with ForbiddenException', async () => {
+      const { controller } = makeController(SECRET);
+      await expect(
+        controller.handleWebhook({ order_id: 'BS-1', status: 'delivered' }, 'é'.repeat(SECRET.length)),
+      ).rejects.toThrow(ForbiddenException);
+    });
+
+    it('uses verifyWebhookViaApi only when BITESHIP_WEBHOOK_SECRET is not configured', async () => {
+      const { controller, mockService } = makeController(undefined);
+      const body = { order_id: 'BS-1', status: 'delivered' };
+      await controller.handleWebhook(body, undefined);
+      expect(mockService.verifyWebhookViaApi).toHaveBeenCalledWith(body);
     });
   });
 });

@@ -53,7 +53,7 @@ export default function CheckoutClient() {
   const router = useRouter();
   const queryClient = useQueryClient();
 
-  const [keyword, setKeyword] = useState('');
+  const [keyword, setKeyword] = useState<string | null>(null);
   const [debouncedKeyword, setDebouncedKeyword] = useState('');
   const [showDropdown, setShowDropdown] = useState(false);
   const [selectedCourierId, setSelectedCourierId] = useState<string | null>(null);
@@ -69,9 +69,11 @@ export default function CheckoutClient() {
     return () => document.removeEventListener('mousedown', handleClickOutside);
   }, []);
   const [savedAddresses, setSavedAddresses] = useState<{ id: string; label: string; recipient_name: string; phone: string; street: string; postal_code: string; destination_id: string; destination_label: string; is_default: boolean }[]>([]);
+  const [addressesLoaded, setAddressesLoaded] = useState(false);
+  const hasHydratedFormRef = useRef(false);
 
   useEffect(() => {
-    const timer = setTimeout(() => setDebouncedKeyword(keyword), 600);
+    const timer = setTimeout(() => setDebouncedKeyword(keyword ?? ''), 600);
     return () => clearTimeout(timer);
   }, [keyword]);
 
@@ -82,37 +84,33 @@ export default function CheckoutClient() {
   });
 
   const watchDestId = useWatch({ control, name: 'destinationId' });
+  const watchDestLabel = useWatch({ control, name: 'destinationLabel' }) || '';
   const watchCourierPrice = useWatch({ control, name: 'courierPrice' }) || 0;
+  const displayKeyword = keyword ?? watchDestLabel;
 
-  // Load saved addresses and auto-fill default
+  // Load saved addresses (form hydration happens deterministically once both order & addresses load)
   useEffect(() => {
+    let active = true;
     const loadSavedAddresses = async () => {
-      const { data: { user } } = await supabase.auth.getUser();
-      if (!user) return;
-      const { data } = await supabase
-        .from('addresses')
-        .select('*')
-        .eq('user_id', user.id)
-        .order('is_default', { ascending: false })
-        .order('created_at', { ascending: false });
-      if (data?.length) {
-        setSavedAddresses(data);
-        const defaultAddr = data.find((a: { is_default: boolean }) => a.is_default) || data[0];
-        if (defaultAddr) {
-          setValue('name', defaultAddr.recipient_name, { shouldValidate: true });
-          setValue('phone', defaultAddr.phone, { shouldValidate: true });
-          setValue('postalCode', defaultAddr.postal_code, { shouldValidate: true });
-          setValue('street', defaultAddr.street, { shouldValidate: true });
-          if (defaultAddr.destination_id) {
-            setValue('destinationId', defaultAddr.destination_id, { shouldValidate: true });
-            setValue('destinationLabel', defaultAddr.destination_label, { shouldValidate: true });
-            setKeyword(defaultAddr.destination_label);
-          }
+      try {
+        const { data: { user } } = await supabase.auth.getUser();
+        if (!user || !active) return;
+        const { data } = await supabase
+          .from('addresses')
+          .select('*')
+          .eq('user_id', user.id)
+          .order('is_default', { ascending: false })
+          .order('created_at', { ascending: false });
+        if (active && data?.length) {
+          setSavedAddresses(data);
         }
+      } finally {
+        if (active) setAddressesLoaded(true);
       }
     };
-    loadSavedAddresses();
-  }, [setValue]);
+    void loadSavedAddresses();
+    return () => { active = false; };
+  }, []);
 
   const handleSelectSavedAddress = (addr: typeof savedAddresses[0]) => {
     setValue('name', addr.recipient_name, { shouldValidate: true });
@@ -122,7 +120,7 @@ export default function CheckoutClient() {
     if (addr.destination_id) {
       setValue('destinationId', addr.destination_id, { shouldValidate: true });
       setValue('destinationLabel', addr.destination_label, { shouldValidate: true });
-      setKeyword(addr.destination_label);
+      setKeyword(null);
     }
     setValue('courierName', '', { shouldValidate: true });
     setValue('courierPrice', 0, { shouldValidate: true });
@@ -141,24 +139,52 @@ export default function CheckoutClient() {
         .eq('user_id', session.user.id)
         .single();
       if (error) throw new Error(error.message);
-      if (data && data.status !== 'draft') {
-        if (data.customer_name) setValue('name', data.customer_name, { shouldValidate: true });
-        if (data.customer_phone) setValue('phone', data.customer_phone, { shouldValidate: true });
-        if (data.shipping_postal_code) setValue('postalCode', data.shipping_postal_code, { shouldValidate: true });
-        if (data.shipping_address) setValue('street', data.shipping_address, { shouldValidate: true });
-        if (data.customer_note) setValue('customerNote', data.customer_note);
-        if (data.shipping_area_id) {
-          setValue('destinationId', data.shipping_area_id, { shouldValidate: true });
-          if (data.shipping_city) {
-            setValue('destinationLabel', data.shipping_city, { shouldValidate: true });
-            setKeyword(data.shipping_city);
-          }
-        }
-      }
       return data;
     },
     enabled: !!orderId,
   });
+
+  // Deterministic one-time form hydration: existing non-draft order values take priority over saved default address
+  useEffect(() => {
+    if (hasHydratedFormRef.current || isOrderLoading || !addressesLoaded) return;
+    if (orderId && !orderData && !isError) return;
+
+    const hasExistingOrderDetails =
+      !!orderData &&
+      orderData.status !== 'draft' &&
+      Boolean(orderData.customer_name || orderData.shipping_address || orderData.shipping_area_id);
+
+    if (hasExistingOrderDetails) {
+      if (orderData.customer_name) setValue('name', orderData.customer_name, { shouldValidate: true });
+      if (orderData.customer_phone) setValue('phone', orderData.customer_phone, { shouldValidate: true });
+      if (orderData.shipping_postal_code) setValue('postalCode', orderData.shipping_postal_code, { shouldValidate: true });
+      if (orderData.shipping_address) setValue('street', orderData.shipping_address, { shouldValidate: true });
+      if (orderData.customer_note) setValue('customerNote', orderData.customer_note);
+      if (orderData.shipping_area_id) {
+        setValue('destinationId', orderData.shipping_area_id, { shouldValidate: true });
+        if (orderData.shipping_city) {
+          setValue('destinationLabel', orderData.shipping_city, { shouldValidate: true });
+        }
+      }
+      hasHydratedFormRef.current = true;
+      return;
+    }
+
+    if (savedAddresses.length > 0) {
+      const defaultAddr = savedAddresses.find((a) => a.is_default) || savedAddresses[0];
+      if (defaultAddr) {
+        setValue('name', defaultAddr.recipient_name, { shouldValidate: true });
+        setValue('phone', defaultAddr.phone, { shouldValidate: true });
+        setValue('postalCode', defaultAddr.postal_code, { shouldValidate: true });
+        setValue('street', defaultAddr.street, { shouldValidate: true });
+        if (defaultAddr.destination_id) {
+          setValue('destinationId', defaultAddr.destination_id, { shouldValidate: true });
+          setValue('destinationLabel', defaultAddr.destination_label, { shouldValidate: true });
+        }
+      }
+    }
+    hasHydratedFormRef.current = true;
+  }, [orderId, orderData, isOrderLoading, isError, addressesLoaded, savedAddresses, setValue]);
 
   // --- Kalkulasi dimensi & berat paket realistis ---
   // Toples diameter 9cm, gap 1cm, padding kardus 4cm per axis
@@ -270,12 +296,15 @@ export default function CheckoutClient() {
     setValue('courierName', '', { shouldValidate: true });
     setValue('courierPrice', 0, { shouldValidate: true });
     setSelectedCourierId(null);
-    setKeyword(label);
+    setKeyword(null);
     setShowDropdown(false);
   };
 
   const paymentMutation = useMutation({
     mutationFn: async (formData: CheckoutFormValues) => {
+      if (typeof window === 'undefined' || !window.snap) {
+        throw new Error('Sistem pembayaran Midtrans belum siap. Silakan tunggu beberapa detik lalu coba lagi.');
+      }
       const { data: { session: tokenSession } } = await supabase.auth.getSession();
       const accessToken = tokenSession?.access_token;
       const finalizeRes = await fetch(`${API_URL}/orders/${orderId}/finalize`, {
@@ -312,7 +341,7 @@ export default function CheckoutClient() {
       if (window.snap) {
         window.snap.pay(snapToken, {
           onSuccess: async () => { toast.add({ type: 'success', title: 'Pembayaran Berhasil!' }); await queryClient.invalidateQueries({ queryKey: ['orderHistory'] }); router.push(`/order-success?order_id=${orderId}`); },
-          onPending: async () => { toast.add({ type: 'success', title: 'Menunggu Pembayaran' }); await queryClient.invalidateQueries({ queryKey: ['orderHistory'] }); router.push(`/order-success?order_id=${orderId}`); },
+          onPending: async () => { toast.add({ type: 'success', title: 'Menunggu Pembayaran' }); await queryClient.invalidateQueries({ queryKey: ['orderHistory'] }); router.push(`/order-success?order_id=${orderId}&status=pending`); },
           onError: () => toast.add({ type: 'error', title: 'Pembayaran Gagal' }),
           onClose: () => toast.add({ type: 'error', title: 'Pembayaran Dibatalkan' }),
         });
@@ -348,7 +377,7 @@ export default function CheckoutClient() {
   return (
     <>
     <main className="container mx-auto max-w-7xl px-4 md:px-6 pt-24 lg:pt-32 pb-12 lg:pb-16 flex-1 w-full relative z-0 animate-none">
-      <Script src={`https://app.${process.env.NEXT_PUBLIC_MIDTRANS_ENV === 'production' ? '' : 'sandbox.'}midtrans.com/snap/snap.js`} data-client-key={process.env.NEXT_PUBLIC_MIDTRANS_CLIENT_KEY} strategy="lazyOnload" />
+      <Script src={`https://app.${process.env.NEXT_PUBLIC_MIDTRANS_ENV === 'production' ? '' : 'sandbox.'}midtrans.com/snap/snap.js`} data-client-key={process.env.NEXT_PUBLIC_MIDTRANS_CLIENT_KEY} strategy="afterInteractive" />
 
       <div className="mb-6 lg:mb-10 text-center md:text-left">
         <h1 className="text-2xl md:text-3xl font-extrabold text-gray-900 tracking-tight">Pembayaran</h1>
@@ -392,7 +421,7 @@ export default function CheckoutClient() {
                   <input
                     type="text"
                     placeholder="Ketik minimal 3 huruf (misal: Cicendo)..."
-                    value={keyword}
+                    value={displayKeyword}
                     onChange={(e) => {
                       setKeyword(e.target.value);
                       setShowDropdown(true);
@@ -408,7 +437,7 @@ export default function CheckoutClient() {
                   {watchDestId && !isSearchingDest && <div className="absolute inset-y-0 right-0 pr-3 flex items-center"><CheckCircle className="w-5 h-5 text-green-500" /></div>}
                 </div>
                 {errors.destinationId && <p className="text-red-500 text-xs mt-1.5 font-medium">{errors.destinationId.message}</p>}
-                {showDropdown && keyword.length >= 3 && (
+                {showDropdown && (keyword?.length ?? 0) >= 3 && (
                   <ul className="absolute z-50 w-full mt-2 bg-white border border-gray-200 rounded-xl shadow-xl max-h-48 overflow-y-auto">
                     {isSearchingDest ? (
                       <li className="px-4 py-8 text-center text-sm text-gray-500 flex flex-col items-center gap-2"><Loader2 className="w-6 h-6 animate-spin text-gray-400" /> Mencari wilayah...</li>

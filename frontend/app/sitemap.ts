@@ -1,5 +1,5 @@
 import type { MetadataRoute } from 'next';
-import { getServerSupabase } from '@/lib/supabase-server';
+import { createClient } from '@supabase/supabase-js';
 import { STORE_DOMAIN } from '@/lib/store-defaults';
 
 // Content-change dates, set by hand. Update ONLY when that page's copy changes.
@@ -27,16 +27,34 @@ const STATIC_PAGES: Array<{ path: string; lastModified: string }> = [
 export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   const base = STORE_DOMAIN;
 
-  const supabase = await getServerSupabase();
-  const { data: produk } = await supabase
-    .from('produk')
-    .select('id, slug, created_at, produk_varian(img)');
+  const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
+  const supabaseAnonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+  let produk: Array<{
+    id: string;
+    slug?: string | null;
+    created_at: string;
+    produk_varian?: Array<{ img: string | null }> | null;
+  }> = [];
 
-  const productEntries: MetadataRoute.Sitemap = (produk ?? []).map((p) => ({
-    url: `${base}/product/${(p as typeof p & { slug?: string }).slug || p.id}`,
+  if (supabaseUrl && supabaseAnonKey) {
+    try {
+      const supabase = createClient(supabaseUrl, supabaseAnonKey, {
+        auth: { persistSession: false, autoRefreshToken: false },
+      });
+      const { data } = await supabase
+        .from('produk')
+        .select('id, slug, created_at, produk_varian(img)');
+      produk = (data as typeof produk) ?? [];
+    } catch {
+      produk = [];
+    }
+  }
+
+  const productEntries: MetadataRoute.Sitemap = produk.map((p) => ({
+    url: `${base}/product/${p.slug || p.id}`,
     lastModified: new Date(p.created_at),
     images: [...new Set(
-      ((p.produk_varian as Array<{ img: string | null }>) ?? [])
+      (p.produk_varian ?? [])
         .map((v) => v.img)
         .filter((url): url is string => Boolean(url)),
     )],

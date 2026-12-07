@@ -1,14 +1,14 @@
 import { Metadata } from 'next';
 import Link from 'next/link';
-import { CheckCircle, ShoppingBag, ArrowRight } from 'lucide-react';
+import { AlertCircle, ArrowRight, CheckCircle, Clock, ShoppingBag } from 'lucide-react';
 
 import { createClient } from '@/lib/server';
 import { STORE_NAME } from '@/lib/store-defaults';
 import { Footer } from '@/components/layout/Footer';
 
 export const metadata: Metadata = {
-  title: 'Pesanan Berhasil',
-  description: 'Terima kasih! Pesanan Anda telah berhasil dibuat dan sedang diproses.',
+  title: 'Status Pesanan',
+  description: 'Informasi status pesanan Anda di DapoerDjawa.',
   robots: { index: false, follow: false },
   alternates: { canonical: '/order-success' },
 };
@@ -18,51 +18,82 @@ export default async function OrderSuccessPage({
 }: {
   searchParams: Promise<{ [key: string]: string | string[] | undefined }>;
 }) {
-  const { order_id } = await searchParams;
+  const { order_id, status } = await searchParams;
   const orderId = typeof order_id === 'string' ? order_id : undefined;
+  const statusParam = typeof status === 'string' ? status.toLowerCase() : undefined;
 
-  let invoiceNumber: string | null = null;
+  let orderRecord: { invoice_number: string | null; status: string | null } | null = null;
 
   if (orderId) {
     const supabase = await createClient();
-    const { data } = await supabase
-      .from('orders')
-      .select('invoice_number')
-      .eq('id', orderId)
-      .single();
-
-    invoiceNumber =
-      data?.invoice_number ||
-      `INV-${orderId.substring(0, 6).toUpperCase()}`;
+    const { data: { user } } = await supabase.auth.getUser();
+    if (user) {
+      const { data } = await supabase
+        .from('orders')
+        .select('invoice_number, status')
+        .eq('id', orderId)
+        .eq('user_id', user.id)
+        .maybeSingle();
+      orderRecord = data;
+    }
   }
+
+  const orderStatus = orderRecord?.status?.toLowerCase();
+  const isPending = statusParam === 'pending' || orderStatus === 'pending' || orderStatus === 'draft';
+  const invoiceNumber = orderRecord?.invoice_number || null;
 
   return (
     <section className="bg-gray-50 text-gray-800 min-h-screen flex flex-col">
       <main className="container mx-auto max-w-lg px-4 sm:px-6 pt-28 md:pt-36 pb-16 flex-1 flex items-start justify-center">
         <div className="bg-white rounded-2xl shadow-sm border border-gray-100 p-8 md:p-12 w-full text-center">
-          <div className="flex justify-center mb-6 animate-[scale-in_0.5s_ease-out_both]">
-            <div className="w-20 h-20 rounded-full bg-green-50 flex items-center justify-center">
-              <CheckCircle className="w-12 h-12 text-green-500" strokeWidth={1.5} />
-            </div>
-          </div>
+          {!orderRecord ? (
+            <>
+              <div className="flex justify-center mb-6 animate-[badgePop_0.4s_ease-out_both]">
+                <div className="w-20 h-20 rounded-full bg-gray-100 flex items-center justify-center">
+                  <AlertCircle className="w-12 h-12 text-gray-500" strokeWidth={1.5} />
+                </div>
+              </div>
 
-          <h1 className="text-2xl md:text-3xl font-extrabold text-gray-900 tracking-tight mb-2 animate-[fade-in-up_0.5s_ease-out_0.2s_both]">
-            Pesanan Berhasil!
-          </h1>
+              <h1 className="text-2xl md:text-3xl font-extrabold text-gray-900 tracking-tight mb-2 animate-[fade-in-up_0.5s_ease-out_0.2s_both]">
+                Pesanan Tidak Ditemukan
+              </h1>
 
-          {invoiceNumber && (
-            <p className="text-sm text-gray-600 font-medium mb-4 animate-[fade-in-up_0.5s_ease-out_0.25s_both]">
-              No. Invoice:{' '}
-              <span className="font-mono font-bold text-gray-800">
-                {invoiceNumber}
-              </span>
-            </p>
+              <p className="text-gray-600 text-sm md:text-base leading-relaxed mb-8 max-w-sm mx-auto animate-[fade-in-up_0.5s_ease-out_0.3s_both]">
+                Kami tidak dapat menemukan data pesanan tersebut di akun Anda. Silakan periksa halaman Riwayat Pesanan.
+              </p>
+            </>
+          ) : (
+            <>
+              <div className="flex justify-center mb-6 animate-[badgePop_0.4s_ease-out_both]">
+                <div className={`w-20 h-20 rounded-full flex items-center justify-center ${isPending ? 'bg-amber-50' : 'bg-green-50'}`}>
+                  {isPending ? (
+                    <Clock className="w-12 h-12 text-amber-500" strokeWidth={1.5} />
+                  ) : (
+                    <CheckCircle className="w-12 h-12 text-green-500" strokeWidth={1.5} />
+                  )}
+                </div>
+              </div>
+
+              <h1 className="text-2xl md:text-3xl font-extrabold text-gray-900 tracking-tight mb-2 animate-[fade-in-up_0.5s_ease-out_0.2s_both]">
+                {isPending ? 'Menunggu Pembayaran' : 'Pesanan Berhasil!'}
+              </h1>
+
+              {invoiceNumber && (
+                <p className="text-sm text-gray-600 font-medium mb-4 animate-[fade-in-up_0.5s_ease-out_0.25s_both]">
+                  No. Invoice:{' '}
+                  <span className="font-mono font-bold text-gray-800">
+                    {invoiceNumber}
+                  </span>
+                </p>
+              )}
+
+              <p className="text-gray-600 text-sm md:text-base leading-relaxed mb-8 max-w-sm mx-auto animate-[fade-in-up_0.5s_ease-out_0.3s_both]">
+                {isPending
+                  ? `Pesanan Anda di ${STORE_NAME} telah tercatat. Silakan selesaikan pembayaran sesuai instruksi yang diberikan agar pesanan segera diproses.`
+                  : `Terima kasih telah berbelanja di ${STORE_NAME}. Pesanan Anda sedang diproses.`}
+              </p>
+            </>
           )}
-
-          <p className="text-gray-600 text-sm md:text-base leading-relaxed mb-8 max-w-sm mx-auto animate-[fade-in-up_0.5s_ease-out_0.3s_both]">
-            Terima kasih telah berbelanja di {STORE_NAME}. Pesanan Anda sedang
-            diproses.
-          </p>
 
           <div className="flex flex-col sm:flex-row gap-3 justify-center animate-[fade-in-up_0.5s_ease-out_0.4s_both]">
             <Link

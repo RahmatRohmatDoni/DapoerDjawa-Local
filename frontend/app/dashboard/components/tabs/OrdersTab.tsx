@@ -60,6 +60,7 @@ export default function OrdersTab() {
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [isProcessingPickup, setIsProcessingPickup] = useState(false);
   const [isCancelling, setIsCancelling] = useState(false);
+  const [isRejectingCancel, setIsRejectingCancel] = useState(false);
   const [isMarkingDelivered, setIsMarkingDelivered] = useState(false);
   const [isTracking, setIsTracking] = useState(false);
   const [trackingData, setTrackingData] = useState<TrackingHistory[] | null>(null);
@@ -256,6 +257,40 @@ export default function OrdersTab() {
     }
   };
 
+  const formatOrderRef = (order: Order) =>
+    order.invoice_number || `#${order.id.slice(0, 8).toUpperCase()}`;
+
+  const handleRejectCancel = async (orderId: string) => {
+    const confirmed = await confirm({
+      title: 'Tolak Permintaan Pembatalan?',
+      description: 'Pesanan akan dikembalikan ke status Dibayar dan dapat diproses untuk pengiriman.',
+      confirmLabel: 'Ya, Tolak Pembatalan',
+      variant: 'default',
+    });
+    if (!confirmed) return;
+    setIsRejectingCancel(true);
+    try {
+      const { data: { session: rejectSession } } = await supabase.auth.getSession();
+      const res = await fetch(`${API_URL}/admin/orders/${orderId}/status`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json', ...(rejectSession?.access_token ? { Authorization: `Bearer ${rejectSession.access_token}` } : {}) },
+        body: JSON.stringify({ status: 'paid' }),
+      });
+      const result = await res.json();
+      if (!res.ok) throw new Error(result.error || result.message || 'Gagal menolak permintaan pembatalan');
+      toast.add({ type: 'success', title: 'Permintaan pembatalan ditolak. Pesanan kembali berstatus Dibayar.' });
+      if (selectedOrder) {
+        setSelectedOrder({ ...selectedOrder, status: 'paid' });
+      }
+      await queryClient.invalidateQueries({ queryKey: ['admin-orders'] });
+    } catch (error: unknown) {
+      await queryClient.invalidateQueries({ queryKey: ['admin-orders'] });
+      toast.add({ type: 'error', title: error instanceof Error ? error.message : 'Gagal menolak permintaan pembatalan' });
+    } finally {
+      setIsRejectingCancel(false);
+    }
+  };
+
   const handleCancelOrder = async (orderId: string) => {
     const isRequest = activeOrder?.status?.toLowerCase() === 'cancel_requested';
     const confirmed = await confirm({
@@ -374,6 +409,7 @@ export default function OrdersTab() {
               <div key={order.id} className="p-4 space-y-3 hover:bg-gray-50/50">
                 <div className="flex items-start justify-between gap-2">
                   <div className="min-w-0">
+                    <p className="text-xs font-mono font-semibold text-amber-700 truncate">{formatOrderRef(order)}</p>
                     <p className="font-semibold text-gray-900 truncate">{order.customer_name}</p>
                     <p className="text-xs text-gray-500">{order.customer_phone}</p>
                   </div>
@@ -409,6 +445,7 @@ export default function OrdersTab() {
         <Table>
           <TableHeader className="bg-gray-50">
             <TableRow>
+              <TableHead>Invoice</TableHead>
               <TableHead>Tanggal</TableHead>
               <TableHead>Penerima</TableHead>
               <TableHead>Kurir</TableHead>
@@ -420,14 +457,14 @@ export default function OrdersTab() {
           <TableBody>
             {isLoading ? (
               <TableRow>
-                <TableCell colSpan={6} className="text-center h-32">
+                <TableCell colSpan={7} className="text-center h-32">
                   <Loader2 className="w-6 h-6 animate-spin mx-auto text-gray-400 mb-2" />
                   <p className="text-sm text-gray-500">Memuat data pesanan...</p>
                 </TableCell>
               </TableRow>
             ) : isError ? (
               <TableRow>
-                <TableCell colSpan={6} className="text-center py-12">
+                <TableCell colSpan={7} className="text-center py-12">
                   <AlertCircle className="w-8 h-8 text-red-500 mx-auto mb-2" />
                   <p className="text-sm text-red-600 mb-3">{error instanceof Error ? error.message : 'Gagal memuat pesanan'}</p>
                   <Button variant="outline" size="sm" onClick={() => void refetch()} className="gap-1.5">
@@ -437,7 +474,7 @@ export default function OrdersTab() {
               </TableRow>
             ) : orders.length === 0 ? (
               <TableRow>
-                <TableCell colSpan={6} className="text-center py-12">
+                <TableCell colSpan={7} className="text-center py-12">
                   <div className="flex flex-col items-center justify-center">
                     <div className="w-16 h-16 bg-amber-50 rounded-full flex items-center justify-center mb-3">
                       <Package className="w-8 h-8 text-amber-400" />
@@ -456,6 +493,9 @@ export default function OrdersTab() {
             ) : (
               paginatedOrders.map((order) => (
                 <TableRow key={order.id} className="hover:bg-gray-50/50">
+                  <TableCell className="font-mono text-xs font-semibold text-gray-800 whitespace-nowrap">
+                    {formatOrderRef(order)}
+                  </TableCell>
                   <TableCell className="text-sm">
                     {new Date(order.created_at).toLocaleDateString('id-ID', {
                       day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit'
@@ -548,7 +588,9 @@ export default function OrdersTab() {
                   <Package className="w-5 h-5 text-gray-500 shrink-0" />
                   Detail Pesanan
                 </h3>
-                <p className="text-[10px] sm:text-xs text-gray-500 mt-1 font-mono truncate">ID: {activeOrder.id}</p>
+                <p className="text-[10px] sm:text-xs text-gray-500 mt-1 font-mono truncate" title={activeOrder.id}>
+                  {activeOrder.invoice_number ? `Invoice: ${activeOrder.invoice_number}` : `ID: ${activeOrder.id.slice(0, 8).toUpperCase()}...`}
+                </p>
               </div>
               <Badge className={`${getStatusColor(activeOrder.status)} text-white px-3 py-1 text-sm`}>
                 {getStatusLabel(activeOrder.status)}
@@ -616,10 +658,21 @@ export default function OrdersTab() {
                     Tandai Selesai
                   </Button>
                 )}
+                {activeOrder.status?.toLowerCase() === 'cancel_requested' && (
+                  <Button
+                    onClick={() => handleRejectCancel(activeOrder.id)}
+                    disabled={isRejectingCancel || isCancelling}
+                    variant="outline"
+                    className="border-amber-200 text-amber-700 hover:bg-amber-50 gap-2 font-semibold"
+                  >
+                    {isRejectingCancel ? <Loader2 className="w-4 h-4 animate-spin" /> : <CheckCircle2 className="w-4 h-4" />}
+                    Tolak Pembatalan
+                  </Button>
+                )}
                 {isOrderCancellable(activeOrder.status) && (
                   <Button
                     onClick={() => handleCancelOrder(activeOrder.id)}
-                    disabled={isCancelling}
+                    disabled={isCancelling || isRejectingCancel}
                     variant="outline"
                     className="border-red-200 text-red-600 hover:bg-red-50 gap-2 font-semibold"
                   >
@@ -699,7 +752,7 @@ export default function OrdersTab() {
                   <div className="flex justify-between text-sm text-gray-600">
                     <span>Subtotal Produk</span>
                     <span className="font-medium text-gray-900">
-                      Rp {((activeOrder.grand_total || 0) - (activeOrder.shipping_cost || 0) + (activeOrder.discount || 0)).toLocaleString('id-ID')}
+                      Rp {(activeOrder.subtotal ?? ((activeOrder.grand_total || 0) - (activeOrder.shipping_cost || 0) + (activeOrder.discount || 0))).toLocaleString('id-ID')}
                     </span>
                   </div>
                   {(activeOrder.discount || 0) > 0 && (

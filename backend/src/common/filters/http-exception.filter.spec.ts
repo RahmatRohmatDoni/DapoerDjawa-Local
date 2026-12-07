@@ -1,4 +1,4 @@
-import { HttpException, HttpStatus } from '@nestjs/common';
+import { HttpException, HttpStatus, Logger } from '@nestjs/common';
 
 import { HttpExceptionFilter } from './http-exception.filter';
 
@@ -79,11 +79,29 @@ describe('HttpExceptionFilter', () => {
     expect(responseBody.error).toBe('Terjadi kesalahan pada server');
   });
 
-  it('handles non-Error unknown exceptions', () => {
+  it('handles non-Error unknown exceptions and logs them', () => {
+    const loggerSpy = jest.spyOn(Logger.prototype, 'error').mockImplementation();
+
     filter.catch('random string', host);
 
     expect(mockStatus).toHaveBeenCalledWith(500);
     expect(mockJson).toHaveBeenCalledWith({ error: 'Terjadi kesalahan pada server' });
+    expect(loggerSpy).toHaveBeenCalledWith('[GET /test] 500 - random string');
+
+    loggerSpy.mockRestore();
+  });
+
+  it('logs plain PostgREST error objects while returning generic 500', () => {
+    const loggerSpy = jest.spyOn(Logger.prototype, 'error').mockImplementation();
+    const postgrestErr = { message: 'relation not found', code: '42P01', details: 'missing table' };
+
+    filter.catch(postgrestErr, host);
+
+    expect(mockStatus).toHaveBeenCalledWith(500);
+    expect(mockJson).toHaveBeenCalledWith({ error: 'Terjadi kesalahan pada server' });
+    expect(loggerSpy).toHaveBeenCalledWith(expect.stringContaining('42P01'));
+
+    loggerSpy.mockRestore();
   });
 
   it('handles HttpException with object response containing message string', () => {

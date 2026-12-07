@@ -22,7 +22,8 @@ export default async function Image({
   if (url && key) {
     try {
       const isUuid = UUID_RE.test(id);
-      const filter = isUuid ? `id=eq.${id}` : `slug=eq.${id}`;
+      const encodedId = encodeURIComponent(id);
+      const filter = isUuid ? `id=eq.${encodedId}` : `slug=eq.${encodedId}`;
       const headers: Record<string, string> = {
         apikey: key,
         Authorization: `Bearer ${key}`,
@@ -40,7 +41,7 @@ export default async function Image({
 
         const pid = product?.id ?? id;
         const priceRes = await fetch(
-          `${url}/rest/v1/produk_varian?select=price&produk_id=eq.${pid}&order=price.asc&limit=1`,
+          `${url}/rest/v1/produk_varian?select=price&produk_id=eq.${encodeURIComponent(pid)}&order=price.asc&limit=1`,
           { headers, cache: 'no-store' },
         );
 

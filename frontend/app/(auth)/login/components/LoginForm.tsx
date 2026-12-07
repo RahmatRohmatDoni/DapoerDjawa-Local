@@ -2,7 +2,7 @@
 
 import React, { useState } from 'react';
 import Link from 'next/link';
-import { useRouter } from 'next/navigation';
+import { useRouter, useSearchParams } from 'next/navigation';
 import { Eye, EyeOff, Loader2 } from 'lucide-react';
 
 import { Button } from '@/components/ui/button';
@@ -13,6 +13,7 @@ import { supabase } from '@/lib/supabase';
 
 export default function LoginForm() {
   const router = useRouter();
+  const searchParams = useSearchParams();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [isLoading, setIsLoading] = useState(false);
@@ -30,8 +31,13 @@ export default function LoginForm() {
       setIsLoading(false);
       return;
     }
+    const rawRedirect = searchParams.get('redirect');
+    const safeRedirect =
+      rawRedirect && rawRedirect.startsWith('/') && !rawRedirect.startsWith('//') && !rawRedirect.includes('\\')
+        ? rawRedirect
+        : '/';
     toast.add({ type: 'success', title: 'Login Berhasil!', description: 'Selamat datang kembali!' });
-    router.push('/');
+    router.push(safeRedirect);
   };
 
   const handleGoogleLogin = async () => {

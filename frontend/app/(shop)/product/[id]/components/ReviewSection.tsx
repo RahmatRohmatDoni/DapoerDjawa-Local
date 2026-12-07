@@ -86,6 +86,7 @@ export default function ReviewSection({
                     <label className="block text-xs md:text-sm font-semibold text-gray-700 mb-2">Ceritakan pengalamanmu</label>
                     <textarea
                       required
+                      maxLength={1000}
                       value={newComment}
                       onChange={(e) => setNewComment(e.target.value)}
                       rows={4}
@@ -119,7 +120,8 @@ export default function ReviewSection({
             </div>
           ) : (
             reviews.map((rev) => {
-              const isAdmin = !!currentUser && (currentUser.role === 'admin' || currentUser.role === 'owner');
+              const normalizedRole = currentUser?.role?.toLowerCase();
+              const isAdmin = !!currentUser && (normalizedRole === 'admin' || normalizedRole === 'owner');
               const isReplying = replyingTo === rev.id;
 
               return (
@@ -173,6 +175,7 @@ export default function ReviewSection({
                       <div className="mt-3 md:mt-4 p-3 md:p-4 rounded-xl md:rounded-2xl bg-blue-50 border border-blue-100">
                         <label className="block text-xs md:text-sm font-bold text-gray-800 mb-2">Balasan Admin</label>
                         <textarea
+                          maxLength={1000}
                           value={replyText}
                           onChange={(e) => setReplyText(e.target.value)}
                           rows={3}

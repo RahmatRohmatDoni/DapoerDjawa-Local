@@ -1,8 +1,12 @@
+import { BadRequestException, ConflictException, InternalServerErrorException } from '@nestjs/common';
 import { Test, TestingModule } from '@nestjs/testing';
-import { ConfigService } from '@nestjs/config';
-import { ConflictException, InternalServerErrorException } from '@nestjs/common';
+import { plainToInstance } from 'class-transformer';
+import { validate } from 'class-validator';
 
 import { AdminService } from './admin.service';
+import { CreateProductDto } from './dto/create-product.dto';
+import { InviteAdminDto } from './dto/invite-admin.dto';
+import { UpdateProductDto } from './dto/update-product.dto';
 import { SupabaseService } from '../../config/supabase.config';
 import { AuditService } from '../audit/audit.service';
 import * as promoUtil from '../../common/utils/promo.util';
@@ -13,12 +17,11 @@ jest.mock('../../common/utils/promo.util', () => ({
 
 describe('AdminService', () => {
   let service: AdminService;
+  let mockAuditLog: jest.Mock;
 
   const mockFrom = jest.fn();
   const mockRpc = jest.fn();
-  const mockListUsers = jest.fn();
   const mockInviteUserByEmail = jest.fn();
-  const mockUpdateUserById = jest.fn();
 
   const mockSupabaseService = {
     adminClient: {
@@ -26,15 +29,15 @@ describe('AdminService', () => {
       rpc: mockRpc,
       auth: {
         admin: {
-          listUsers: mockListUsers,
           inviteUserByEmail: mockInviteUserByEmail,
-          updateUserById: mockUpdateUserById,
         },
       },
     },
   };
 
   beforeEach(async () => {
+    mockAuditLog = jest.fn().mockResolvedValue(undefined);
+
     const module: TestingModule = await Test.createTestingModule({
       providers: [
         AdminService,
@@ -43,15 +46,8 @@ describe('AdminService', () => {
           useValue: mockSupabaseService,
         },
         {
-          provide: ConfigService,
-          useValue: {
-            get: jest.fn(),
-            getOrThrow: jest.fn(),
-          },
-        },
-        {
           provide: AuditService,
-          useValue: { log: jest.fn() },
+          useValue: { log: mockAuditLog },
         },
       ],
     }).compile();
@@ -348,6 +344,82 @@ describe('AdminService', () => {
 
       await expect(service.updateOrderStatus('o1', 'cancelled')).rejects.toThrow(InternalServerErrorException);
     });
+
+    it('should fail closed on unknown non-terminal current status', async () => {
+      mockOrderAndUpdate({ id: 'o1', status: 'mystery_status', promo_code: null, discount: 0 });
+      await expect(service.updateOrderStatus('o1', 'paid')).rejects.toThrow(ConflictException);
+    });
+
+    it('should allow cancel_requested -> paid (reject cancellation)', async () => {
+      mockOrderAndUpdate(
+        { id: 'o1', status: 'cancel_requested', promo_code: null, discount: 0 },
+        null,
+        { data: { id: 'o1', status: 'paid' }, error: null },
+      );
+
+      const result = await service.updateOrderStatus('o1', 'paid');
+
+      expect(result).toEqual({ success: true, order: { id: 'o1', status: 'paid' } });
+      expect(mockRpc).not.toHaveBeenCalled();
+    });
+
+    it('should allow shipped -> returned transition', async () => {
+      mockOrderAndUpdate(
+        { id: 'o1', status: 'shipped', promo_code: null, discount: 0 },
+        null,
+        { data: { id: 'o1', status: 'returned' }, error: null },
+      );
+
+      const result = await service.updateOrderStatus('o1', 'returned');
+
+      expect(result).toEqual({ success: true, order: { id: 'o1', status: 'returned' } });
+    });
+
+    it('should skip null variant_id items during stock restore', async () => {
+      mockOrderAndUpdate(
+        { id: 'o1', status: 'paid', promo_code: null, discount: 0 },
+        null,
+        { data: { id: 'o1', status: 'cancelled' }, error: null },
+        { data: [{ variant_id: null, qty: 2 }, { variant_id: 'v2', qty: 1 }], error: null },
+      );
+      mockRpc.mockResolvedValue({ error: null });
+
+      const result = await service.updateOrderStatus('o1', 'cancelled');
+
+      expect(result.success).toBe(true);
+      expect(mockRpc).toHaveBeenCalledTimes(1);
+      expect(mockRpc).toHaveBeenCalledWith('increment_stock', { p_variant_id: 'v2', p_qty: 1 });
+    });
+
+    it('should rollback status and throw 500 when fetching order_items errors', async () => {
+      mockOrderAndUpdate(
+        { id: 'o1', status: 'paid', promo_code: null, discount: 0 },
+        null,
+        { data: { id: 'o1', status: 'cancelled' }, error: null },
+        { data: null, error: { message: 'items query failed' } },
+      );
+
+      await expect(service.updateOrderStatus('o1', 'cancelled')).rejects.toThrow(InternalServerErrorException);
+      expect(mockRpc).not.toHaveBeenCalled();
+    });
+
+    it('should compensate already-restored items when a later item fails to restore', async () => {
+      mockOrderAndUpdate(
+        { id: 'o1', status: 'paid', promo_code: null, discount: 0 },
+        null,
+        { data: { id: 'o1', status: 'cancelled' }, error: null },
+        { data: [{ variant_id: 'v1', qty: 3 }, { variant_id: 'v2', qty: 1 }], error: null },
+      );
+      mockRpc
+        .mockResolvedValueOnce({ error: null })
+        .mockResolvedValueOnce({ error: { message: 'rpc failed on v2' } })
+        .mockResolvedValueOnce({ error: null });
+
+      await expect(service.updateOrderStatus('o1', 'cancelled')).rejects.toThrow(InternalServerErrorException);
+      expect(mockRpc).toHaveBeenNthCalledWith(1, 'increment_stock', { p_variant_id: 'v1', p_qty: 3 });
+      expect(mockRpc).toHaveBeenNthCalledWith(2, 'increment_stock', { p_variant_id: 'v2', p_qty: 1 });
+      expect(mockRpc).toHaveBeenNthCalledWith(3, 'reserve_stock', { p_variant_id: 'v1', p_qty: 3 });
+    });
   });
 
   // ───── changeUserRole ─────
@@ -408,42 +480,37 @@ describe('AdminService', () => {
   // ───── inviteAdmin ─────
 
   describe('inviteAdmin', () => {
-    it('should promote existing user to admin', async () => {
-      // First call: check existing profile (ilike)
-      // Second call: update role
+    it('should promote existing user to admin by id_user and escape ilike wildcards', async () => {
+      const mockIlike = jest.fn().mockReturnValue({
+        maybeSingle: jest.fn().mockResolvedValue({
+          data: { id_user: 'u1', email: 'a_b%c@x.com', role: 'user' },
+          error: null,
+        }),
+      });
+      const mockUpdateEq = jest.fn().mockReturnValue({
+        select: jest.fn().mockReturnValue({
+          single: jest.fn().mockResolvedValue({
+            data: { id_user: 'u1', nama_user: 'Test', role: 'admin', email: 'a_b%c@x.com' },
+            error: null,
+          }),
+        }),
+      });
+
       let callCount = 0;
       mockFrom.mockImplementation(() => {
         callCount++;
         if (callCount === 1) {
-          return {
-            select: jest.fn().mockReturnValue({
-              ilike: jest.fn().mockReturnValue({
-                maybeSingle: jest.fn().mockResolvedValue({
-                  data: { id_user: 'u1', email: 'test@x.com', role: 'user' },
-                  error: null,
-                }),
-              }),
-            }),
-          };
+          return { select: jest.fn().mockReturnValue({ ilike: mockIlike }) };
         }
-        return {
-          update: jest.fn().mockReturnValue({
-            ilike: jest.fn().mockReturnValue({
-              select: jest.fn().mockReturnValue({
-                single: jest.fn().mockResolvedValue({
-                  data: { id_user: 'u1', nama_user: 'Test', role: 'admin', email: 'test@x.com' },
-                  error: null,
-                }),
-              }),
-            }),
-          }),
-        };
+        return { update: jest.fn().mockReturnValue({ eq: mockUpdateEq }) };
       });
 
-      const result = await service.inviteAdmin('test@x.com', 'Test', null, null, 'http://localhost');
+      const result = await service.inviteAdmin('a_b%c@x.com', 'Test', null, null, 'http://localhost');
 
       expect(result.success).toBe(true);
       expect(result.promoted).toBe(true);
+      expect(mockIlike).toHaveBeenCalledWith('email', 'a\\_b\\%c@x.com');
+      expect(mockUpdateEq).toHaveBeenCalledWith('id_user', 'u1');
     });
 
     it('should throw ConflictException when user is already admin', async () => {
@@ -480,12 +547,11 @@ describe('AdminService', () => {
       ).rejects.toThrow(ConflictException);
     });
 
-    it('should invite new user by email when no profile and no auth user exists', async () => {
+    it('should invite new user by email and extract first origin from multi-origin FRONTEND_URL', async () => {
       let fromCallCount = 0;
       mockFrom.mockImplementation(() => {
         fromCallCount++;
         if (fromCallCount === 1) {
-          // First call: profile lookup by email (ilike)
           return {
             select: jest.fn().mockReturnValue({
               ilike: jest.fn().mockReturnValue({
@@ -494,17 +560,6 @@ describe('AdminService', () => {
             }),
           };
         }
-        if (fromCallCount === 2) {
-          // Second call: user lookup by email (eq)
-          return {
-            select: jest.fn().mockReturnValue({
-              eq: jest.fn().mockReturnValue({
-                maybeSingle: jest.fn().mockResolvedValue({ data: null, error: null }),
-              }),
-            }),
-          };
-        }
-        // Third call: upsert user profile
         return {
           upsert: jest.fn().mockReturnValue({
             select: jest.fn().mockReturnValue({
@@ -522,10 +577,58 @@ describe('AdminService', () => {
         error: null,
       });
 
-      const result = await service.inviteAdmin('new@x.com', 'New', '0812', 'Addr', 'http://localhost');
+      const result = await service.inviteAdmin(
+        'new@x.com',
+        'New',
+        '0812',
+        'Addr',
+        'https://www.dapoerdjawa.my.id/, http://localhost:3000',
+        { id: 'owner-1', email: 'owner@test.com', role: 'owner' },
+      );
 
       expect(result.success).toBe(true);
-      expect(mockInviteUserByEmail).toHaveBeenCalled();
+      expect(result.redirectTo).toBe('https://www.dapoerdjawa.my.id/invite');
+      expect(mockInviteUserByEmail).toHaveBeenCalledWith(
+        'new@x.com',
+        expect.objectContaining({ redirectTo: 'https://www.dapoerdjawa.my.id/invite' }),
+      );
+      expect(mockAuditLog).toHaveBeenCalledWith(
+        expect.objectContaining({ action: 'create_admin', entity_id: 'new-id' }),
+      );
+    });
+  });
+
+  // ───── updateAdminName ─────
+
+  describe('updateAdminName', () => {
+    it('updates admin name and writes audit log', async () => {
+      const caller = { id: 'owner-1', email: 'owner@test.com', role: 'owner' };
+      mockFrom.mockReturnValue({
+        update: jest.fn().mockReturnValue({
+          eq: jest.fn().mockReturnValue({
+            in: jest.fn().mockReturnValue({
+              select: jest.fn().mockReturnValue({
+                single: jest.fn().mockResolvedValue({
+                  data: { id_user: 'admin-1', nama_user: 'Budi Baru', role: 'admin' },
+                  error: null,
+                }),
+              }),
+            }),
+          }),
+        }),
+      });
+
+      const res = await service.updateAdminName('admin-1', '  Budi Baru  ', caller);
+
+      expect(res.success).toBe(true);
+      expect(mockAuditLog).toHaveBeenCalledWith(
+        expect.objectContaining({
+          action: 'update_admin_name',
+          entity_type: 'admin',
+          entity_id: 'admin-1',
+          details: { nama_user: 'Budi Baru' },
+        }),
+      );
     });
   });
 
@@ -645,6 +748,174 @@ describe('AdminService', () => {
       const res = await service.deleteProduct('var-1', caller);
       expect(res.success).toBe(true);
       expect(res.deletedImages.img).toBe('https://img/1.jpg');
+    });
+
+    it('createProduct escapes ilike wildcards in nama_produk lookup', async () => {
+      const mockIlike = jest.fn().mockReturnValue({
+        maybeSingle: jest.fn().mockResolvedValue({ data: { id: 'prod-1' }, error: null }),
+      });
+
+      mockFrom.mockImplementation((table: string) => {
+        if (table === 'produk') {
+          return { select: jest.fn().mockReturnValue({ ilike: mockIlike }) };
+        }
+        return {
+          insert: jest.fn().mockReturnValue({
+            select: jest.fn().mockReturnValue({
+              single: jest.fn().mockResolvedValue({
+                data: { id: 'var-2', produk_id: 'prod-1', ukuran: '500gr', price: 90000, stok: 10 },
+                error: null,
+              }),
+            }),
+          }),
+        };
+      });
+
+      await service.createProduct(
+        {
+          nama_produk: 'Nastar_100%',
+          ukuran: '500gr',
+          price: 90000,
+          stok: 10,
+          berat: 500,
+          tinggi: 8,
+          diameter: 9,
+          img: 'https://img/1.jpg',
+          foto_2: 'https://img/2.jpg',
+          foto_3: 'https://img/3.jpg',
+        },
+        caller,
+      );
+
+      expect(mockIlike).toHaveBeenCalledWith('nama_produk', 'Nastar\\_100\\%');
+    });
+
+    it('createProduct rejects whitespace-only nama_produk', async () => {
+      await expect(
+        service.createProduct(
+          {
+            nama_produk: '   ',
+            ukuran: '300gr',
+            price: 75000,
+            stok: 5,
+            berat: 300,
+            tinggi: 7,
+            diameter: 9,
+            img: 'https://img/1.jpg',
+            foto_2: 'https://img/2.jpg',
+          },
+          caller,
+        ),
+      ).rejects.toThrow(BadRequestException);
+    });
+
+    it('updateProduct returns fresh variant record when only parent produk fields change', async () => {
+      let varianCalls = 0;
+      const freshRecord = {
+        id: 'var-1',
+        produk_id: 'prod-1',
+        ukuran: '300gr',
+        price: 75000,
+        stok: 20,
+        berat: 340,
+        tinggi: 7,
+        diameter: 9,
+        img: 'https://img/1.jpg',
+        foto_2: null,
+        foto_3: null,
+        produk: { nama_produk: 'Nastar Premium', deskripsi: 'Deskripsi Baru' },
+      };
+
+      mockFrom.mockImplementation((table: string) => {
+        if (table === 'produk_varian') {
+          varianCalls++;
+          if (varianCalls === 1) {
+            return {
+              select: jest.fn().mockReturnValue({
+                eq: jest.fn().mockReturnValue({
+                  maybeSingle: jest.fn().mockResolvedValue({
+                    data: {
+                      id: 'var-1',
+                      produk_id: 'prod-1',
+                      ukuran: '300gr',
+                      price: 75000,
+                      stok: 20,
+                      img: 'https://img/1.jpg',
+                      foto_2: null,
+                      foto_3: null,
+                      produk: { nama_produk: 'Nastar Lama' },
+                    },
+                    error: null,
+                  }),
+                }),
+              }),
+            };
+          }
+          return {
+            select: jest.fn().mockReturnValue({
+              eq: jest.fn().mockReturnValue({
+                single: jest.fn().mockResolvedValue({ data: freshRecord, error: null }),
+              }),
+            }),
+          };
+        }
+        return {
+          update: jest.fn().mockReturnValue({
+            eq: jest.fn().mockResolvedValue({ error: null }),
+          }),
+        };
+      });
+
+      const res = await service.updateProduct(
+        'var-1',
+        { nama_produk: 'Nastar Premium', deskripsi: 'Deskripsi Baru' },
+        caller,
+      );
+
+      expect(res.success).toBe(true);
+      expect(res.data).toEqual(freshRecord);
+      expect(mockAuditLog).toHaveBeenCalledWith(
+        expect.objectContaining({ action: 'update_product', entity_id: 'var-1' }),
+      );
+    });
+  });
+
+  // ───── DTO Validation ─────
+
+  describe('Admin DTO validation', () => {
+    it('CreateProductDto rejects whitespace-only nama_produk, float price, and javascript: img URL', async () => {
+      const dto = plainToInstance(CreateProductDto, {
+        nama_produk: '   ',
+        ukuran: '300gr',
+        price: 75000.5,
+        stok: 10,
+        berat: 300,
+        tinggi: 7,
+        diameter: 9,
+        img: 'javascript:alert(1)',
+      });
+      const errors = await validate(dto);
+      const props = errors.map((e) => e.property);
+      expect(props).toEqual(expect.arrayContaining(['nama_produk', 'price', 'img']));
+    });
+
+    it('UpdateProductDto accepts valid partial updates with null optional photos', async () => {
+      const dto = plainToInstance(UpdateProductDto, {
+        price: 80000,
+        foto_2: null,
+        foto_3: '',
+      });
+      const errors = await validate(dto);
+      expect(errors).toHaveLength(0);
+    });
+
+    it('InviteAdminDto enforces max lengths', async () => {
+      const dto = plainToInstance(InviteAdminDto, {
+        email: 'admin@example.com',
+        no_hp: '0'.repeat(25),
+      });
+      const errors = await validate(dto);
+      expect(errors.map((e) => e.property)).toContain('no_hp');
     });
   });
 });

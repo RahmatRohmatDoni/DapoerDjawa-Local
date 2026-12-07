@@ -1,4 +1,4 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, InternalServerErrorException, Logger } from '@nestjs/common';
 
 import { SupabaseService } from '../../config/supabase.config';
 
@@ -46,8 +46,8 @@ export class AuditService {
     limit?: number;
     entity_type?: string;
   }) {
-    const page = options.page || 1;
-    const limit = Math.min(options.limit || 50, 100);
+    const page = Math.max(1, Math.floor(Number(options.page) || 1));
+    const limit = Math.min(100, Math.max(1, Math.floor(Number(options.limit) || 50)));
     const offset = (page - 1) * limit;
 
     let query = this.supabaseService.adminClient
@@ -61,7 +61,10 @@ export class AuditService {
     }
 
     const { data, error, count } = await query;
-    if (error) throw error;
+    if (error) {
+      this.logger.error(`Failed to fetch audit logs: ${error.message}`);
+      throw new InternalServerErrorException('Gagal memuat log audit');
+    }
 
     return {
       data: data || [],

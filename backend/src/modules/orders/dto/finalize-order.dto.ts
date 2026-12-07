@@ -15,7 +15,7 @@ export class FinalizeOrderDto {
   shippingAddress!: string;
 
   @IsString()
-  @MaxLength(100)
+  @MaxLength(200)
   shippingCity!: string;
 
   @IsString()

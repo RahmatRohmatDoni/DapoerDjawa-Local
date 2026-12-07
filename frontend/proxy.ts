@@ -1,7 +1,7 @@
 import { createServerClient } from '@supabase/ssr';
 import { NextResponse, type NextRequest } from 'next/server';
 
-const AUTH_REQUIRED = ['/dashboard', '/checkout', '/orders', '/profile'];
+const AUTH_REQUIRED = ['/dashboard', '/checkout', '/orders', '/profile', '/order-success'];
 const ADMIN_REQUIRED = ['/dashboard'];
 
 export async function proxy(request: NextRequest) {
@@ -38,21 +38,23 @@ export async function proxy(request: NextRequest) {
       return NextResponse.redirect(loginUrl);
     }
 
+    // Verify user profile exists (prevents Google OAuth users from bypassing /auth/verify OTP)
+    // SECURITY: RLS policy on 'users' table MUST prevent users from updating their own 'role' column.
+    const { data: profile, error: profileError } = await supabase
+      .from('users')
+      .select('role')
+      .eq('id_user', user.id)
+      .maybeSingle();
+
     // Admin/owner check for dashboard
     const needsAdmin = ADMIN_REQUIRED.some((p) => pathname === p || pathname.startsWith(p + '/'));
     if (needsAdmin) {
-      // SECURITY: RLS policy on 'users' table MUST prevent users from updating their own 'role' column.
-      // If RLS allows self-update of role, users could escalate to admin. Verify in Supabase dashboard.
-      const { data: profile } = await supabase
-        .from('users')
-        .select('role')
-        .eq('id_user', user.id)
-        .single();
-
       const role = profile?.role?.toLowerCase();
-      if (role !== 'admin' && role !== 'owner') {
+      if (profileError || (role !== 'admin' && role !== 'owner')) {
         return NextResponse.redirect(new URL('/', request.url));
       }
+    } else if (!profileError && !profile) {
+      return NextResponse.redirect(new URL('/auth/verify', request.url));
     }
   } else {
     // Refresh session for non-protected routes

@@ -1,4 +1,4 @@
-import { BadRequestException, Injectable, InternalServerErrorException, Logger } from '@nestjs/common';
+import { BadRequestException, Injectable, InternalServerErrorException, Logger, NotFoundException } from '@nestjs/common';
 
 import { SupabaseService } from '../../config/supabase.config';
 import { CurrentUserPayload } from '../../types';
@@ -40,7 +40,7 @@ export class SettingsService {
       throw new InternalServerErrorException('Gagal membuat banner');
     }
     if (caller) {
-      this.auditService.log({
+      await this.auditService.log({
         user_id: caller.id, user_email: caller.email, user_role: caller.role,
         action: 'create_banner', entity_type: 'banner', entity_id: data.id,
         details: { title: dto.title },
@@ -55,13 +55,16 @@ export class SettingsService {
       .update(dto)
       .eq('id', id)
       .select()
-      .single();
+      .maybeSingle();
     if (error) {
       this.logger.error('Failed to update banner:', error.message);
       throw new InternalServerErrorException('Gagal memperbarui banner');
     }
+    if (!data) {
+      throw new NotFoundException('Banner tidak ditemukan');
+    }
     if (caller) {
-      this.auditService.log({
+      await this.auditService.log({
         user_id: caller.id, user_email: caller.email, user_role: caller.role,
         action: 'update_banner', entity_type: 'banner', entity_id: id,
         details: { title: dto.title },
@@ -71,16 +74,20 @@ export class SettingsService {
   }
 
   async deleteBanner(id: string, caller?: CurrentUserPayload) {
-    const { error } = await this.supabaseService.adminClient
+    const { data, error } = await this.supabaseService.adminClient
       .from('hero_banners')
       .delete()
-      .eq('id', id);
+      .eq('id', id)
+      .select('id');
     if (error) {
       this.logger.error('Failed to delete banner:', error.message);
       throw new InternalServerErrorException('Gagal menghapus banner');
     }
+    if (!data?.length) {
+      throw new NotFoundException('Banner tidak ditemukan');
+    }
     if (caller) {
-      this.auditService.log({
+      await this.auditService.log({
         user_id: caller.id, user_email: caller.email, user_role: caller.role,
         action: 'delete_banner', entity_type: 'banner', entity_id: id,
       });
@@ -104,8 +111,8 @@ export class SettingsService {
     if (dto.discount_type === 'percentage' && dto.discount_value > 100) {
       throw new BadRequestException('Diskon persentase tidak boleh lebih dari 100%');
     }
-    if (dto.start_date && dto.end_date && new Date(dto.end_date) < new Date(dto.start_date)) {
-      throw new BadRequestException('Tanggal selesai tidak boleh lebih awal dari tanggal mulai');
+    if (dto.start_date && dto.end_date && new Date(dto.end_date) <= new Date(dto.start_date)) {
+      throw new BadRequestException('Tanggal selesai harus lebih besar dari tanggal mulai');
     }
 
     const { data, error } = await this.supabaseService.adminClient
@@ -121,7 +128,7 @@ export class SettingsService {
       throw new InternalServerErrorException('Gagal membuat promo');
     }
     if (caller) {
-      this.auditService.log({
+      await this.auditService.log({
         user_id: caller.id, user_email: caller.email, user_role: caller.role,
         action: 'create_promo', entity_type: 'promo', entity_id: data.id,
         details: { code: dto.code },
@@ -136,10 +143,14 @@ export class SettingsService {
     // Fetch existing promo to validate partial updates correctly
     const { data: existing, error: fetchErr } = await supabase
       .from('promo_codes')
-      .select('discount_type, discount_value, start_date')
+      .select('discount_type, discount_value, start_date, end_date')
       .eq('id', id)
-      .single();
-    if (fetchErr || !existing) throw new BadRequestException('Promo tidak ditemukan');
+      .maybeSingle();
+    if (fetchErr) {
+      this.logger.error('Failed to fetch promo:', fetchErr.message);
+      throw new InternalServerErrorException('Gagal memuat promo');
+    }
+    if (!existing) throw new NotFoundException('Promo tidak ditemukan');
 
     const effectiveType = dto.discount_type ?? existing.discount_type;
     const effectiveValue = dto.discount_value ?? existing.discount_value;
@@ -147,9 +158,10 @@ export class SettingsService {
       throw new BadRequestException('Diskon persentase tidak boleh lebih dari 100%');
     }
 
-    const effectiveStart = dto.start_date ?? existing.start_date;
-    if (effectiveStart && dto.end_date && new Date(dto.end_date) < new Date(effectiveStart)) {
-      throw new BadRequestException('Tanggal selesai tidak boleh lebih awal dari tanggal mulai');
+    const effectiveStart = dto.start_date !== undefined ? dto.start_date : existing.start_date;
+    const effectiveEnd = dto.end_date !== undefined ? dto.end_date : existing.end_date;
+    if (effectiveStart && effectiveEnd && new Date(effectiveEnd) <= new Date(effectiveStart)) {
+      throw new BadRequestException('Tanggal selesai harus lebih besar dari tanggal mulai');
     }
 
     const { data, error } = await supabase
@@ -157,7 +169,7 @@ export class SettingsService {
       .update(dto)
       .eq('id', id)
       .select()
-      .single();
+      .maybeSingle();
     if (error) {
       if (error.code === '23505') {
         throw new BadRequestException('Kode promo sudah digunakan');
@@ -165,8 +177,11 @@ export class SettingsService {
       this.logger.error('Failed to update promo:', error.message);
       throw new InternalServerErrorException('Gagal memperbarui promo');
     }
+    if (!data) {
+      throw new NotFoundException('Promo tidak ditemukan');
+    }
     if (caller) {
-      this.auditService.log({
+      await this.auditService.log({
         user_id: caller.id, user_email: caller.email, user_role: caller.role,
         action: 'update_promo', entity_type: 'promo', entity_id: id,
         details: { code: data.code },
@@ -176,16 +191,20 @@ export class SettingsService {
   }
 
   async deletePromo(id: string, caller?: CurrentUserPayload) {
-    const { error } = await this.supabaseService.adminClient
+    const { data, error } = await this.supabaseService.adminClient
       .from('promo_codes')
       .delete()
-      .eq('id', id);
+      .eq('id', id)
+      .select('id');
     if (error) {
       this.logger.error('Failed to delete promo:', error.message);
       throw new InternalServerErrorException('Gagal menghapus promo');
     }
+    if (!data?.length) {
+      throw new NotFoundException('Promo tidak ditemukan');
+    }
     if (caller) {
-      this.auditService.log({
+      await this.auditService.log({
         user_id: caller.id, user_email: caller.email, user_role: caller.role,
         action: 'delete_promo', entity_type: 'promo', entity_id: id,
       });

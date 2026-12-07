@@ -3,7 +3,7 @@ import Link from 'next/link';
 
 export default function NotFound() {
   return (
-    <main id="main-content" className="min-h-screen bg-gray-50 flex items-center justify-center p-4 pt-24">
+    <main className="min-h-screen bg-gray-50 flex items-center justify-center p-4 pt-24">
       <div className="max-w-md w-full bg-white rounded-2xl shadow-sm border border-gray-100 p-8 text-center">
         <div className="w-20 h-20 bg-amber-50 rounded-full flex items-center justify-center mx-auto mb-4">
           <FileQuestion className="w-10 h-10 text-amber-600" />

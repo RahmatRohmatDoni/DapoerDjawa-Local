@@ -13,62 +13,39 @@ const AI_RETRIEVAL_BOTS = [
 
 const SEARCH_BOTS = ['Googlebot', 'Bingbot', 'Applebot', 'Googlebot-Image'];
 
+const DISALLOW_PATHS = [
+  '/dashboard/',
+  '/profile/',
+  '/checkout/',
+  '/cart/',
+  '/orders/',
+  '/order-success',
+  '/offline',
+  '/login',
+  '/register',
+  '/forgot-password',
+  '/update-password',
+  '/invite',
+  '/auth/',
+];
+
 export default function robots(): MetadataRoute.Robots {
   return {
     rules: [
       {
         userAgent: '*',
         allow: '/',
-        disallow: [
-          '/dashboard/',
-          '/profile/',
-          '/checkout/',
-          '/cart/',
-          '/orders/',
-          '/order-success',
-          '/login',
-          '/register',
-          '/forgot-password',
-          '/update-password',
-          '/invite',
-          '/auth/',
-        ],
+        disallow: DISALLOW_PATHS,
       },
       {
         userAgent: SEARCH_BOTS,
         allow: '/',
-        disallow: [
-          '/dashboard/',
-          '/profile/',
-          '/checkout/',
-          '/cart/',
-          '/orders/',
-          '/order-success',
-          '/login',
-          '/register',
-          '/forgot-password',
-          '/update-password',
-          '/invite',
-          '/auth/',
-        ],
+        disallow: DISALLOW_PATHS,
       },
       {
         userAgent: AI_RETRIEVAL_BOTS,
         allow: '/',
-        disallow: [
-          '/dashboard/',
-          '/profile/',
-          '/checkout/',
-          '/cart/',
-          '/orders/',
-          '/order-success',
-          '/login',
-          '/register',
-          '/forgot-password',
-          '/update-password',
-          '/invite',
-          '/auth/',
-        ],
+        disallow: DISALLOW_PATHS,
       },
     ],
     sitemap: `${STORE_DOMAIN}/sitemap.xml`,

@@ -16,9 +16,10 @@ function resolvePaymentMethod(paymentType: string, vaNumbers: MidtransVaNumber[]
 
 function resolveOrderStatus(transactionStatus: string, fraudStatus: string): string {
   if (transactionStatus === 'settlement' || (transactionStatus === 'capture' && fraudStatus === 'accept')) return 'paid';
+  if (transactionStatus === 'capture' && fraudStatus === 'deny') return 'cancelled';
   if (['cancel', 'deny', 'expire'].includes(transactionStatus)) return 'cancelled';
   if (transactionStatus === 'capture' && fraudStatus === 'challenge') return 'pending';
-  if (transactionStatus === 'refund') return 'refunded';
+  if (['refund', 'partial_refund', 'chargeback'].includes(transactionStatus)) return 'refunded';
   return 'pending';
 }
 
@@ -144,7 +145,7 @@ export class PaymentService {
   }
 
   /**
-   * Process Midtrans payment webhook: verify signature, update order status, and decrement stock on payment.
+   * Process Midtrans payment webhook: verify signature, update order status, and restore reserved stock/promo on cancel or refund.
    * @param body - Raw Midtrans webhook payload with order_id, signature_key, transaction_status, etc.
    * @returns Processing result with order_id, final status, and payment_method
    */
@@ -166,9 +167,10 @@ export class PaymentService {
     }
 
     const expectedSignature = crypto.createHash('sha512').update(`${order_id}${status_code}${gross_amount}${serverKey}`).digest('hex');
-    const keyString = String(signature_key);
+    const expectedBuf = Buffer.from(expectedSignature, 'utf8');
+    const sigBuf = Buffer.from(String(signature_key), 'utf8');
 
-    if (expectedSignature.length !== keyString.length || !crypto.timingSafeEqual(Buffer.from(expectedSignature), Buffer.from(keyString))) {
+    if (expectedBuf.length !== sigBuf.length || !crypto.timingSafeEqual(expectedBuf, sigBuf)) {
       throw new ForbiddenException('Signature tidak valid');
     }
 
@@ -201,23 +203,25 @@ export class PaymentService {
       return { success: true, message: 'Order sudah diproses sebelumnya', order_id: dbOrderId, status: existingOrder.status };
     }
 
-    // For paid/shipped/cancel_requested orders, only allow refund/cancel transitions
+    // For paid/shipped/cancel_requested orders, ONLY allow transition to refunded.
+    // An expired/cancelled abandoned Snap retry must never cancel an already-paid/shipped order.
     if (['paid', 'shipped', 'cancel_requested'].includes(existingOrder.status)) {
-      if (!['refunded', 'cancelled'].includes(orderStatus)) {
+      if (orderStatus !== 'refunded') {
         return { success: true, message: 'Order sudah diproses sebelumnya', order_id: dbOrderId, status: existingOrder.status };
       }
     }
 
-    const { data: updatedRows, error: updateError } = await supabase
+    const { data: updatedRow, error: updateError } = await supabase
       .from('orders')
       .update({ status: orderStatus, payment_method: paymentMethod })
       .eq('id', dbOrderId)
-      .not('status', 'in', `(${PAYMENT_TERMINAL_STATUSES.join(',')})`)
-      .select('id');
+      .eq('status', existingOrder.status)
+      .select('id')
+      .maybeSingle();
 
     if (updateError) throw updateError;
 
-    if (!updatedRows?.length) {
+    if (!updatedRow) {
       return { success: true, message: 'Order sudah diproses sebelumnya', order_id: dbOrderId };
     }
 

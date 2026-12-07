@@ -107,6 +107,7 @@ export default function UpdatePasswordForm() {
       return;
     }
 
+    await supabase.auth.signOut();
     toast.add({ type: 'success', title: 'Berhasil!', description: 'Kata sandi Anda telah diperbarui. Silakan login kembali.' });
     setPassword('');
     setConfirmPassword('');

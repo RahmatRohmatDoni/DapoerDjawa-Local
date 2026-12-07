@@ -1,9 +1,10 @@
 import { Test, TestingModule } from '@nestjs/testing';
-import { BadRequestException } from '@nestjs/common';
+import { BadRequestException, ConflictException } from '@nestjs/common';
 
 import { OrdersService } from './orders.service';
 import { SupabaseService } from '../../config/supabase.config';
 import { ShippingService } from '../shipping/shipping.service';
+import { PaymentService } from '../payment/payment.service';
 
 // Mock promo.util — restorePromoUsage is fire-and-forget
 jest.mock('../../common/utils/promo.util', () => ({
@@ -55,6 +56,7 @@ describe('OrdersService', () => {
   let service: OrdersService;
   let chains: MockChain[];
   let mockShippingService: { getRates: jest.Mock };
+  let mockPaymentService: { cancelMidtransTransaction: jest.Mock };
   let rpcMock: jest.Mock;
 
   beforeEach(async () => {
@@ -84,12 +86,14 @@ describe('OrdersService', () => {
     };
 
     mockShippingService = { getRates: jest.fn() };
+    mockPaymentService = { cancelMidtransTransaction: jest.fn().mockResolvedValue(undefined) };
 
     const module: TestingModule = await Test.createTestingModule({
       providers: [
         OrdersService,
         { provide: SupabaseService, useValue: mockSupabase },
         { provide: ShippingService, useValue: mockShippingService },
+        { provide: PaymentService, useValue: mockPaymentService },
       ],
     }).compile();
 
@@ -222,6 +226,149 @@ describe('OrdersService', () => {
 
       await expect(p).rejects.toThrow('Gagal memproses item pesanan');
       expect(rpcMock).toHaveBeenCalledWith('restore_stock', { p_variant_id: 'v1', p_qty: 1 });
+    });
+
+    it('trims promoCode before claim_promo_if_available and ignores whitespace-only promoCode', async () => {
+      const cartItems = [{
+        id: 'ci1', qty: 1, variant_id: 'v1',
+        produk_varian: { price: 100000, ukuran: '500gr', img: null, stok: 5, produk: { nama_produk: 'Nastar' } },
+      }];
+
+      rpcMock.mockImplementation((name: string) => {
+        if (name === 'reserve_stock') return { data: true, error: null };
+        if (name === 'claim_promo_if_available') return { data: [{ discount_amount: 12345.6 }], error: null };
+        return { data: null, error: null };
+      });
+
+      const p = service.checkout('user1', '  diskon10  ');
+      await tick();
+      resolveChain(0, { data: cartItems, error: null });
+      await tick();
+      resolveChain(1, { data: { id: 'order-trimmed' }, error: null });
+      await tick();
+      resolveChain(2, { error: null });
+      await tick();
+      resolveChain(3, { error: null });
+
+      const result = await p;
+      expect(result.order_id).toBe('order-trimmed');
+      expect(rpcMock).toHaveBeenCalledWith('claim_promo_if_available', {
+        p_promo_code: 'DISKON10',
+        p_subtotal: 100000,
+      });
+      // Discount rounded to integer 12346 and grand_total = 87654
+      expect(chains[1].insert).toHaveBeenCalledWith(expect.objectContaining({
+        discount: 12346,
+        grand_total: 87654,
+        promo_code: 'DISKON10',
+      }));
+
+      // Whitespace-only promoCode treated as unset (no RPC call)
+      chains.length = 0;
+      rpcMock.mockClear();
+      const p2 = service.checkout('user1', '   ');
+      await tick();
+      resolveChain(0, { data: cartItems, error: null });
+      await tick();
+      resolveChain(1, { data: { id: 'order-no-promo' }, error: null });
+      await tick();
+      resolveChain(2, { error: null });
+      await tick();
+      resolveChain(3, { error: null });
+      await p2;
+      expect(rpcMock).not.toHaveBeenCalledWith('claim_promo_if_available', expect.anything());
+    });
+
+    it('continues restoring remaining items when one rollback restore_stock RPC rejects', async () => {
+      const cartItems = [
+        {
+          id: 'ci1', qty: 1, variant_id: 'v1',
+          produk_varian: { price: 50000, ukuran: '300gr', img: null, stok: 5, produk: { nama_produk: 'Nastar' } },
+        },
+        {
+          id: 'ci2', qty: 2, variant_id: 'v2',
+          produk_varian: { price: 60000, ukuran: '500gr', img: null, stok: 5, produk: { nama_produk: 'Kastengel' } },
+        },
+        {
+          id: 'ci3', qty: 1, variant_id: 'v3',
+          produk_varian: { price: 70000, ukuran: '500gr', img: null, stok: 5, produk: { nama_produk: 'Putri Salju' } },
+        },
+      ];
+
+      rpcMock.mockImplementation((name: string, params: { p_variant_id?: string }) => {
+        if (name === 'reserve_stock') {
+          if (params.p_variant_id === 'v3') return { data: false, error: null };
+          return { data: true, error: null };
+        }
+        if (name === 'restore_stock') {
+          if (params.p_variant_id === 'v1') return Promise.reject(new Error('transient RPC failure'));
+          return Promise.resolve({ data: null, error: null });
+        }
+        return { data: null, error: null };
+      });
+
+      const p = service.checkout('user1');
+      await tick();
+      resolveChain(0, { data: cartItems, error: null });
+
+      await expect(p).rejects.toThrow(/habis saat proses checkout/);
+      expect(rpcMock).toHaveBeenCalledWith('restore_stock', { p_variant_id: 'v1', p_qty: 1 });
+      expect(rpcMock).toHaveBeenCalledWith('restore_stock', { p_variant_id: 'v2', p_qty: 2 });
+    });
+  });
+
+  // =========================================================================
+  // validatePromo
+  // =========================================================================
+  describe('validatePromo', () => {
+    it('throws when code is empty', async () => {
+      await expect(service.validatePromo('   ', 100000)).rejects.toThrow(BadRequestException);
+    });
+
+    it('rounds percentage discount to integer and respects max_discount', async () => {
+      const p = service.validatePromo('hemat15', 33333);
+      await tick();
+      resolveChain(0, {
+        data: {
+          code: 'HEMAT15',
+          discount_type: 'percentage',
+          discount_value: 15,
+          max_discount: 50000,
+          min_order_value: 10000,
+          usage_limit: 10,
+          used_count: 2,
+          is_active: true,
+          start_date: null,
+          end_date: null,
+        },
+        error: null,
+      });
+      const res = await p;
+      // 33333 * 0.15 = 4999.95 -> rounded to integer 5000
+      expect(res.discount_amount).toBe(5000);
+      expect(Number.isInteger(res.discount_amount)).toBe(true);
+    });
+
+    it('clamps nominal discount so it never exceeds subtotal', async () => {
+      const p = service.validatePromo('FLAT50K', 30000);
+      await tick();
+      resolveChain(0, {
+        data: {
+          code: 'FLAT50K',
+          discount_type: 'nominal',
+          discount_value: 50000,
+          max_discount: null,
+          min_order_value: 0,
+          usage_limit: null,
+          used_count: 0,
+          is_active: true,
+          start_date: null,
+          end_date: null,
+        },
+        error: null,
+      });
+      const res = await p;
+      expect(res.discount_amount).toBe(30000);
     });
   });
 
@@ -366,6 +513,80 @@ describe('OrdersService', () => {
       });
       await expect(p).rejects.toThrow(/Gagal memverifikasi ongkos kirim/);
     });
+
+    it('uses actual variant.diameter when > 0 for parcel dimensions', async () => {
+      mockShippingService.getRates.mockResolvedValue({
+        data: [{ id: 'jne-reg', name: 'JNE REG', cost: 15000 }],
+      });
+
+      const p = service.finalizeOrder('o1', 'u1', payload);
+      await tick();
+      resolveChain(0, { data: { id: 'o1', user_id: 'u1', status: 'draft', subtotal: 50000, discount: 0, grand_total: 50000 }, error: null });
+      await tick();
+      // Single jar with diameter 14 -> cellSize = 15, length = 19, width = 19
+      resolveChain(1, {
+        data: [{ qty: 1, variant_id: 'v1', produk_varian: { berat: 500, tinggi: 10, diameter: 14 } }],
+        error: null,
+      });
+      await tick();
+      resolveChain(2, {
+        data: { id: 'o1', status: 'pending', grand_total: 65000, shipping_cost: 15000, shipping_courier: 'JNE REG' },
+        error: null,
+      });
+      await tick();
+      resolveChain(3, { error: null });
+
+      await p;
+      // getRates(dest, weight=630, length=19, width=19, height=14, itemValue=50000)
+      expect(mockShippingService.getRates).toHaveBeenCalledWith('AREA123', 630, 19, 19, 14, 50000);
+    });
+
+    it('throws ConflictException when order status changed concurrently during finalizeOrder', async () => {
+      mockShippingService.getRates.mockResolvedValue({
+        data: [{ id: 'jne-reg', name: 'JNE REG', cost: 15000 }],
+      });
+
+      const p = service.finalizeOrder('o1', 'u1', payload);
+      await tick();
+      resolveChain(0, { data: { id: 'o1', user_id: 'u1', status: 'draft', subtotal: 50000, discount: 0, grand_total: 50000 }, error: null });
+      await tick();
+      resolveChain(1, {
+        data: [{ qty: 1, variant_id: 'v1', produk_varian: { berat: 340, tinggi: 7, diameter: 9 } }],
+        error: null,
+      });
+      await tick();
+      // Conditional .in('status', ['draft', 'pending']) matched 0 rows (order was cancelled concurrently)
+      resolveChain(2, { data: null, error: null });
+
+      await expect(p).rejects.toThrow(ConflictException);
+      expect(chains[2].in).toHaveBeenCalledWith('status', ['draft', 'pending']);
+    });
+
+    it('cancels stale Midtrans transaction when re-finalizing pending order with changed grand_total', async () => {
+      mockShippingService.getRates.mockResolvedValue({
+        data: [{ id: 'jne-reg', name: 'JNE REG', cost: 20000 }],
+      });
+
+      const p = service.finalizeOrder('o1', 'u1', { ...payload, shippingCost: 20000 });
+      await tick();
+      // Previously grand_total was 65000 (shipping 15000); now becomes 70000 (shipping 20000)
+      resolveChain(0, { data: { id: 'o1', user_id: 'u1', status: 'pending', subtotal: 50000, discount: 0, grand_total: 65000 }, error: null });
+      await tick();
+      resolveChain(1, {
+        data: [{ qty: 1, variant_id: 'v1', produk_varian: { berat: 340, tinggi: 7, diameter: 9 } }],
+        error: null,
+      });
+      await tick();
+      resolveChain(2, {
+        data: { id: 'o1', status: 'pending', grand_total: 70000, shipping_cost: 20000, shipping_courier: 'JNE REG' },
+        error: null,
+      });
+      await tick();
+      resolveChain(3, { error: null });
+
+      await p;
+      expect(mockPaymentService.cancelMidtransTransaction).toHaveBeenCalledWith('o1');
+    });
   });
 
   // =========================================================================
@@ -457,6 +678,27 @@ describe('OrdersService', () => {
 
       await p;
       expect(restorePromoUsage).toHaveBeenCalledWith(expect.anything(), 'HEMAT20');
+    });
+
+    it('skips null variant_id when restoring stock on customer cancel', async () => {
+      const p = service.cancelOrderByCustomer('o1', 'u1');
+      await tick();
+      resolveChain(0, { data: { id: 'o1', status: 'pending', user_id: 'u1', promo_code: null, discount: 0 }, error: null });
+      await tick();
+      resolveChain(1, { data: { id: 'o1', status: 'cancelled' }, error: null });
+      await tick();
+      resolveChain(2, {
+        data: [
+          { variant_id: null, qty: 2 },
+          { variant_id: 'v-valid', qty: 3 },
+        ],
+        error: null,
+      });
+
+      await p;
+      expect(rpcMock).toHaveBeenCalledTimes(1);
+      expect(rpcMock).toHaveBeenCalledWith('restore_stock', { p_variant_id: 'v-valid', p_qty: 3 });
+      expect(mockPaymentService.cancelMidtransTransaction).toHaveBeenCalledWith('o1');
     });
   });
 

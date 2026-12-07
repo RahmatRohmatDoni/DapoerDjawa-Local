@@ -43,7 +43,7 @@ function buildRss(): string {
 <rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom">
   <channel>
     <title>Panduan Kue Kering - ${STORE_NAME}</title>
-    <link>${STORE_DOMAIN}/panduan</link>
+    <link>${STORE_DOMAIN}</link>
     <description>Panduan lengkap seputar kue kering dari ${STORE_NAME}, Balikpapan.</description>
     <language>id</language>
     <lastBuildDate>${new Date().toUTCString()}</lastBuildDate>

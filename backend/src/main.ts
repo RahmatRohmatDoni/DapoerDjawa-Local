@@ -3,6 +3,7 @@ import * as compression from 'compression';
 import { ValidationPipe } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { NestFactory } from '@nestjs/core';
+import { NestExpressApplication } from '@nestjs/platform-express';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import helmet from 'helmet';
 
@@ -10,7 +11,8 @@ import { AppModule } from './app.module';
 import { HttpExceptionFilter } from './common/filters/http-exception.filter';
 
 async function bootstrap() {
-  const app = await NestFactory.create(AppModule);
+  const app = await NestFactory.create<NestExpressApplication>(AppModule, { rawBody: true });
+  app.set('trust proxy', 1);
   const cfg = app.get(ConfigService);
   app.use(compression());
   app.use(helmet({
@@ -22,7 +24,8 @@ async function bootstrap() {
   }));
   const allowedOrigins = cfg.get<string>('FRONTEND_URL', 'http://localhost:3000')
     .split(',')
-    .map(url => url.trim());
+    .map(url => url.trim())
+    .filter(Boolean);
   app.enableCors({
     origin: allowedOrigins,
     methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],

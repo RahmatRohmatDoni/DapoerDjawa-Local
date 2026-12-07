@@ -158,7 +158,11 @@ export default function ProductInfo({
               <Button
                 key={v.id}
                 variant={selectedVariant?.id === v.id ? 'default' : 'outline'}
-                onClick={() => { setSelectedVariant(v); setReviewVariantId(v.id); }}
+                onClick={() => {
+                  setSelectedVariant(v);
+                  setReviewVariantId(v.id);
+                  setQty(v.stok > 0 ? Math.min(qty, v.stok) : 1);
+                }}
                 className={`px-4 py-3 md:px-6 md:py-6 rounded-xl md:rounded-2xl font-bold transition-all text-xs md:text-sm border-2 ${
                   selectedVariant?.id === v.id ? 'bg-[#111111] border-[#111111] text-white hover:bg-black' : 'bg-white text-gray-600 border-gray-200 hover:border-gray-900 hover:text-gray-900'
                 }`}
@@ -174,15 +178,30 @@ export default function ProductInfo({
 
         <div className="mb-8 md:mb-10 flex flex-row items-center gap-4 md:gap-6">
           <span className="text-sm md:text-base font-bold text-gray-900">Jumlah:</span>
-          <div className="flex h-12 w-36 md:h-12 md:w-36 items-center rounded-xl border-2 border-gray-200 bg-white shadow-sm overflow-hidden">
-            <button onClick={() => setQty(Math.max(1, qty - 1))} disabled={qty <= 1} aria-label="Kurangi jumlah" className="flex h-full w-12 md:w-12 items-center justify-center text-gray-500 hover:bg-gray-100 transition-colors active:bg-gray-200 disabled:opacity-30 disabled:cursor-not-allowed">
-              <Minus className="h-4 w-4" />
-            </button>
-            <div className="flex h-full flex-1 items-center justify-center border-x-2 border-gray-200 text-base md:text-lg font-bold text-gray-900 bg-gray-50">{qty}</div>
-            <button onClick={() => setQty(Math.min(selectedVariant?.stok || 99, qty + 1))} disabled={qty >= (selectedVariant?.stok || 99)} aria-label="Tambah jumlah" className="flex h-full w-12 md:w-12 items-center justify-center text-gray-500 hover:bg-gray-100 transition-colors active:bg-gray-200 disabled:opacity-30 disabled:cursor-not-allowed">
-              <Plus className="h-4 w-4" />
-            </button>
-          </div>
+          {(() => {
+            const maxStock = selectedVariant?.stok ?? 0;
+            return (
+              <div className="flex h-12 w-36 md:h-12 md:w-36 items-center rounded-xl border-2 border-gray-200 bg-white shadow-sm overflow-hidden">
+                <button
+                  onClick={() => setQty(Math.max(1, qty - 1))}
+                  disabled={maxStock <= 0 || qty <= 1}
+                  aria-label="Kurangi jumlah"
+                  className="flex h-full w-12 md:w-12 items-center justify-center text-gray-500 hover:bg-gray-100 transition-colors active:bg-gray-200 disabled:opacity-30 disabled:cursor-not-allowed"
+                >
+                  <Minus className="h-4 w-4" />
+                </button>
+                <div className="flex h-full flex-1 items-center justify-center border-x-2 border-gray-200 text-base md:text-lg font-bold text-gray-900 bg-gray-50">{qty}</div>
+                <button
+                  onClick={() => setQty(Math.min(maxStock, qty + 1))}
+                  disabled={maxStock <= 0 || qty >= maxStock}
+                  aria-label="Tambah jumlah"
+                  className="flex h-full w-12 md:w-12 items-center justify-center text-gray-500 hover:bg-gray-100 transition-colors active:bg-gray-200 disabled:opacity-30 disabled:cursor-not-allowed"
+                >
+                  <Plus className="h-4 w-4" />
+                </button>
+              </div>
+            );
+          })()}
         </div>
 
         <Button

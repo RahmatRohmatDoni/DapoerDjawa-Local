@@ -61,15 +61,43 @@ type ConfirmDialogState = {
   id: string | null;
 };
 
+const MAX_BANNER_FILE_SIZE = 5 * 1024 * 1024;
+
+function toLocalDateTimeInput(value?: string | Date | null): string {
+  const date = value ? new Date(value) : new Date();
+  if (Number.isNaN(date.getTime())) return '';
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
+
+function extractBannerStoragePath(imageUrl?: string | null): string | null {
+  if (!imageUrl) return null;
+  try {
+    const storagePrefix = '/object/public/banners/';
+    const idx = imageUrl.indexOf(storagePrefix);
+    if (idx < 0) return null;
+    return decodeURIComponent(imageUrl.slice(idx + storagePrefix.length).split('?')[0]) || null;
+  } catch {
+    return null;
+  }
+}
+
+function isValidBannerLinkUrl(url: string): boolean {
+  if (!url) return true;
+  if (url.startsWith('/')) return !url.startsWith('//');
+  return /^https?:\/\//i.test(url);
+}
+
 export default function SettingsTab() {
   const [loading, setLoading] = useState(true);
   const [banners, setBanners] = useState<HeroBanner[]>([]);
   const [promos, setPromos] = useState<PromoCode[]>([]);
   const [admins, setAdmins] = useState<AdminUser[]>([]);
-  const [productList, setProductList] = useState<{ id: string; nama_produk: string }[]>([]);
+  const [productList, setProductList] = useState<{ id: string; nama_produk: string; slug: string | null }[]>([]);
   const [activeModal, setActiveModal] = useState<'banner' | 'promo' | 'admin' | null>(null);
   const [editingItem, setEditingItem] = useState<ModalItem | null>(null);
   const [savingAdmin, setSavingAdmin] = useState(false);
+  const [savingPromo, setSavingPromo] = useState(false);
   const [bannerFile, setBannerFile] = useState<File | null>(null);
   const [isUploadingBanner, setIsUploadingBanner] = useState(false);
   const [useCustomBannerLink, setUseCustomBannerLink] = useState(false);
@@ -94,7 +122,7 @@ export default function SettingsTab() {
     discount_value: 0,
     max_discount: '',
     min_order_value: '',
-    start_date: new Date().toISOString().substring(0, 16),
+    start_date: toLocalDateTimeInput(),
     end_date: '',
     usage_limit: '',
     is_active: true,
@@ -124,7 +152,7 @@ export default function SettingsTab() {
         }),
         supabase
           .from('produk')
-          .select('id, nama_produk')
+          .select('id, nama_produk, slug')
           .order('nama_produk', { ascending: true }),
       ]);
       if (resBanners.data) setBanners(resBanners.data);
@@ -190,16 +218,51 @@ export default function SettingsTab() {
 
   const handleSaveBanner = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isUploadingBanner) return;
+
+    const trimmedLink = bannerForm.link_url.trim();
+    if (!isValidBannerLinkUrl(trimmedLink)) {
+      toast.add({ type: 'error', title: 'Link tujuan harus diawali /, http://, atau https://.' });
+      return;
+    }
+
+    const sortOrder = Number(bannerForm.sort_order);
+    if (!Number.isInteger(sortOrder) || sortOrder < 0) {
+      toast.add({ type: 'error', title: 'Urutan banner harus bilangan bulat minimal 0.' });
+      return;
+    }
+
+    if (bannerFile) {
+      if (!bannerFile.type.startsWith('image/')) {
+        toast.add({ type: 'error', title: 'File banner harus berupa gambar.' });
+        return;
+      }
+      if (bannerFile.size > MAX_BANNER_FILE_SIZE) {
+        toast.add({ type: 'error', title: 'Ukuran gambar banner maksimal 5 MB.' });
+        return;
+      }
+    }
+
     let finalImageUrl = bannerForm.image_url;
+    let uploadedFileName: string | null = null;
+    const previousImageUrl =
+      editingItem && 'image_url' in editingItem ? (editingItem.image_url ?? null) : null;
+
     try {
       setIsUploadingBanner(true);
       if (bannerFile) {
-        const fileExt = bannerFile.name.split('.').pop();
-        const fileName = `banner-${new Date().getTime()}.${fileExt}`;
+        const fileExt = bannerFile.name.split('.').pop()?.toLowerCase() || 'jpg';
+        const safeExt = fileExt.replace(/[^a-z0-9]/g, '') || 'jpg';
+        const fileName = `banner-${crypto.randomUUID()}.${safeExt}`;
         const { error: uploadError } = await supabase.storage
           .from('banners')
-          .upload(fileName, bannerFile);
+          .upload(fileName, bannerFile, {
+            cacheControl: '3600',
+            upsert: false,
+            contentType: bannerFile.type,
+          });
         if (uploadError) throw new Error(`Gagal upload gambar: ${uploadError.message}`);
+        uploadedFileName = fileName;
         const { data: publicUrlData } = supabase.storage
           .from('banners')
           .getPublicUrl(fileName);
@@ -211,8 +274,8 @@ export default function SettingsTab() {
         promo_code: bannerForm.promo_code || null,
         cta_text: bannerForm.cta_text || 'Belanja Sekarang',
         image_url: finalImageUrl,
-        link_url: bannerForm.link_url || null,
-        sort_order: Number(bannerForm.sort_order),
+        link_url: trimmedLink || null,
+        sort_order: sortOrder,
         is_active: bannerForm.is_active,
       };
       const { data: { session } } = await supabase.auth.getSession();
@@ -223,7 +286,17 @@ export default function SettingsTab() {
           headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
           body: JSON.stringify(payload)
         });
-        if (!res.ok) throw new Error('Gagal update banner');
+        if (!res.ok) {
+          let errMsg = 'Gagal update banner';
+          try { const err = await res.json(); errMsg = err.error || err.message || errMsg; } catch {}
+          throw new Error(errMsg);
+        }
+        if (uploadedFileName && previousImageUrl && previousImageUrl !== finalImageUrl) {
+          const oldPath = extractBannerStoragePath(previousImageUrl);
+          if (oldPath) {
+            try { await supabase.storage.from('banners').remove([oldPath]); } catch {}
+          }
+        }
         toast.add({ type: 'success', title: 'Banner berhasil diperbarui!' });
       } else {
         if (!finalImageUrl) throw new Error('Gambar banner wajib diisi!');
@@ -232,12 +305,19 @@ export default function SettingsTab() {
           headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
           body: JSON.stringify(payload)
         });
-        if (!res.ok) throw new Error('Gagal menyimpan banner');
+        if (!res.ok) {
+          let errMsg = 'Gagal menyimpan banner';
+          try { const err = await res.json(); errMsg = err.error || err.message || errMsg; } catch {}
+          throw new Error(errMsg);
+        }
         toast.add({ type: 'success', title: 'Banner baru berhasil ditambahkan!' });
       }
       closeModal();
       await fetchData();
     } catch (error) {
+      if (uploadedFileName) {
+        try { await supabase.storage.from('banners').remove([uploadedFileName]); } catch {}
+      }
       toast.add({ type: 'error', title: error instanceof Error
           ? error.message
           : 'Terjadi kesalahan saat menyimpan banner.' });
@@ -253,17 +333,6 @@ export default function SettingsTab() {
   const executeDeleteBanner = async (id: string) => {
     try {
       const bannerToDelete = banners.find((b) => b.id === id);
-      if (bannerToDelete?.image_url) {
-        // Extract storage path from Supabase URL: .../object/public/banners/{path}
-        const storagePrefix = '/object/public/banners/';
-        const idx = bannerToDelete.image_url.indexOf(storagePrefix);
-        const fileName = idx >= 0
-          ? decodeURIComponent(bannerToDelete.image_url.slice(idx + storagePrefix.length).split('?')[0])
-          : bannerToDelete.image_url.split('/').pop()?.split('?')[0];
-        if (fileName) {
-          await supabase.storage.from('banners').remove([fileName]);
-        }
-      }
       const { data: { session } } = await supabase.auth.getSession();
       const token = session?.access_token;
       const res = await fetch(`${API_URL}/settings/banners/${id}`, {
@@ -271,6 +340,12 @@ export default function SettingsTab() {
         headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}) }
       });
       if (!res.ok) throw new Error('Gagal menghapus banner dari backend');
+      const fileName = extractBannerStoragePath(bannerToDelete?.image_url);
+      if (fileName) {
+        try {
+          await supabase.storage.from('banners').remove([fileName]);
+        } catch {}
+      }
       toast.add({ type: 'success', title: 'Banner berhasil dihapus!' });
       await fetchData();
     } catch {
@@ -280,17 +355,72 @@ export default function SettingsTab() {
 
   const handleSavePromo = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (savingPromo) return;
+
+    const code = promoForm.code.trim().toUpperCase();
+    if (!code) {
+      toast.add({ type: 'error', title: 'Kode promo wajib diisi.' });
+      return;
+    }
+
+    const discountValue = Number(promoForm.discount_value);
+    if (!Number.isFinite(discountValue) || discountValue <= 0) {
+      toast.add({ type: 'error', title: 'Nilai diskon harus lebih dari 0.' });
+      return;
+    }
+    if (promoForm.discount_type === 'percentage' && discountValue > 100) {
+      toast.add({ type: 'error', title: 'Diskon persentase maksimal 100%.' });
+      return;
+    }
+
+    const minOrderValue = promoForm.min_order_value !== '' ? Number(promoForm.min_order_value) : null;
+    if (minOrderValue !== null && (!Number.isFinite(minOrderValue) || minOrderValue < 0)) {
+      toast.add({ type: 'error', title: 'Minimum belanja tidak valid.' });
+      return;
+    }
+
+    const maxDiscount = promoForm.max_discount !== '' ? Number(promoForm.max_discount) : null;
+    if (maxDiscount !== null && (!Number.isFinite(maxDiscount) || maxDiscount <= 0)) {
+      toast.add({ type: 'error', title: 'Maksimal diskon harus lebih dari 0.' });
+      return;
+    }
+
+    const usageLimit = promoForm.usage_limit !== '' ? Number(promoForm.usage_limit) : null;
+    if (usageLimit !== null && (!Number.isInteger(usageLimit) || usageLimit < 1)) {
+      toast.add({ type: 'error', title: 'Batas penggunaan harus bilangan bulat minimal 1.' });
+      return;
+    }
+
+    const startDate = promoForm.start_date ? new Date(promoForm.start_date) : new Date();
+    if (Number.isNaN(startDate.getTime())) {
+      toast.add({ type: 'error', title: 'Tanggal mulai tidak valid.' });
+      return;
+    }
+    let endDate: Date | null = null;
+    if (promoForm.end_date) {
+      endDate = new Date(promoForm.end_date);
+      if (Number.isNaN(endDate.getTime())) {
+        toast.add({ type: 'error', title: 'Tanggal selesai tidak valid.' });
+        return;
+      }
+      if (endDate.getTime() <= startDate.getTime()) {
+        toast.add({ type: 'error', title: 'Tanggal selesai harus lebih besar dari tanggal mulai.' });
+        return;
+      }
+    }
+
     const payload = {
-      code: promoForm.code.toUpperCase(),
+      code,
       discount_type: promoForm.discount_type,
-      discount_value: Number(promoForm.discount_value),
-      max_discount: promoForm.max_discount ? Number(promoForm.max_discount) : null,
-      min_order_value: promoForm.min_order_value ? Number(promoForm.min_order_value) : null,
-      start_date: promoForm.start_date ? new Date(promoForm.start_date).toISOString() : new Date().toISOString(),
-      end_date: promoForm.end_date ? new Date(promoForm.end_date).toISOString() : null,
-      usage_limit: promoForm.usage_limit ? Number(promoForm.usage_limit) : null,
+      discount_value: discountValue,
+      max_discount: maxDiscount,
+      min_order_value: minOrderValue,
+      start_date: startDate.toISOString(),
+      end_date: endDate ? endDate.toISOString() : null,
+      usage_limit: usageLimit,
       is_active: promoForm.is_active,
     };
+    setSavingPromo(true);
     try {
       const { data: { session } } = await supabase.auth.getSession();
       const token = session?.access_token;
@@ -325,6 +455,8 @@ export default function SettingsTab() {
       await fetchData();
     } catch {
       toast.add({ type: 'error', title: 'Terjadi kesalahan saat menyimpan promo.' });
+    } finally {
+      setSavingPromo(false);
     }
   };
 
@@ -494,7 +626,8 @@ export default function SettingsTab() {
       setBannerFile(null);
       const banner = item as Partial<HeroBanner> | null;
       const existingLink = banner?.link_url || '';
-      setUseCustomBannerLink(Boolean(existingLink && !existingLink.startsWith('/product/')));
+      const isKnownProductLink = productList.some((p) => `/product/${p.slug || p.id}` === existingLink);
+      setUseCustomBannerLink(Boolean(existingLink && !isKnownProductLink));
       setBannerForm({
         title: banner?.title || '',
         subtitle: banner?.subtitle || '',
@@ -514,10 +647,10 @@ export default function SettingsTab() {
         max_discount: promo?.max_discount?.toString() || '',
         min_order_value: promo?.min_order_value?.toString() || '',
         start_date: promo?.start_date
-          ? new Date(promo.start_date).toISOString().substring(0, 16)
-          : new Date().toISOString().substring(0, 16),
+          ? toLocalDateTimeInput(promo.start_date)
+          : toLocalDateTimeInput(),
         end_date: promo?.end_date
-          ? new Date(promo.end_date).toISOString().substring(0, 16)
+          ? toLocalDateTimeInput(promo.end_date)
           : '',
         usage_limit: promo?.usage_limit?.toString() || '',
         is_active: promo?.is_active ?? true,
@@ -947,11 +1080,21 @@ export default function SettingsTab() {
                   <label className="text-xs font-bold text-gray-700">Gambar Banner</label>
                   <input
                     type="file"
-                    accept="image/*"
+                    accept="image/jpeg,image/png,image/webp"
                     onChange={(e) => {
-                      if (e.target.files && e.target.files.length > 0) {
-                        setBannerFile(e.target.files[0]);
+                      const file = e.target.files?.[0];
+                      if (!file) return;
+                      if (!file.type.startsWith('image/')) {
+                        toast.add({ type: 'error', title: 'File banner harus berupa gambar.' });
+                        e.target.value = '';
+                        return;
                       }
+                      if (file.size > MAX_BANNER_FILE_SIZE) {
+                        toast.add({ type: 'error', title: 'Ukuran gambar banner maksimal 5 MB.' });
+                        e.target.value = '';
+                        return;
+                      }
+                      setBannerFile(file);
                     }}
                     className="w-full mt-1 p-2 border rounded-xl text-sm file:mr-4 file:rounded-lg file:border-0 file:bg-amber-50 file:px-4 file:py-2 file:text-sm file:font-semibold file:text-amber-700 hover:file:bg-amber-100"
                   />
@@ -967,7 +1110,7 @@ export default function SettingsTab() {
                     value={
                       useCustomBannerLink
                         ? '__custom__'
-                        : bannerForm.link_url.startsWith('/product/')
+                        : productList.some((p) => `/product/${p.slug || p.id}` === bannerForm.link_url)
                         ? bannerForm.link_url
                         : bannerForm.link_url
                         ? '__custom__'
@@ -977,7 +1120,7 @@ export default function SettingsTab() {
                       const val = e.target.value;
                       if (val === '__custom__') {
                         setUseCustomBannerLink(true);
-                        if (bannerForm.link_url.startsWith('/product/')) {
+                        if (productList.some((p) => `/product/${p.slug || p.id}` === bannerForm.link_url)) {
                           setBannerForm({ ...bannerForm, link_url: '' });
                         }
                       } else {
@@ -989,13 +1132,13 @@ export default function SettingsTab() {
                   >
                     <option value="">— Tanpa Link (tidak bisa diklik) —</option>
                     {productList.map((p) => (
-                      <option key={p.id} value={`/product/${p.id}`}>
+                      <option key={p.id} value={`/product/${p.slug || p.id}`}>
                         🛒 {p.nama_produk}
                       </option>
                     ))}
                     <option value="__custom__">✏️ Custom URL (tulis sendiri)</option>
                   </select>
-                  {(useCustomBannerLink || (bannerForm.link_url && !bannerForm.link_url.startsWith('/product/'))) && (
+                  {(useCustomBannerLink || (bannerForm.link_url && !productList.some((p) => `/product/${p.slug || p.id}` === bannerForm.link_url))) && (
                     <input
                       type="text"
                       value={bannerForm.link_url}
@@ -1014,6 +1157,8 @@ export default function SettingsTab() {
                   <label className="text-xs font-bold text-gray-700">Urutan</label>
                   <input
                     type="number"
+                    min="0"
+                    step="1"
                     value={bannerForm.sort_order}
                     onChange={(e) => setBannerForm({ ...bannerForm, sort_order: Number(e.target.value) })}
                     className="w-full mt-1 p-2.5 border rounded-xl text-sm"
@@ -1081,6 +1226,8 @@ export default function SettingsTab() {
                     <input
                       type="number"
                       required
+                      min="1"
+                      max={promoForm.discount_type === 'percentage' ? 100 : undefined}
                       value={promoForm.discount_value}
                       onChange={(e) => setPromoForm({ ...promoForm, discount_value: Number(e.target.value) })}
                       className="w-full mt-1 p-2.5 border rounded-xl text-sm"
@@ -1092,6 +1239,7 @@ export default function SettingsTab() {
                     <label className="text-xs font-bold text-gray-700">Min. Belanja</label>
                     <input
                       type="number"
+                      min="0"
                       value={promoForm.min_order_value}
                       onChange={(e) => setPromoForm({ ...promoForm, min_order_value: e.target.value })}
                       className="w-full mt-1 p-2.5 border rounded-xl text-sm"
@@ -1102,6 +1250,7 @@ export default function SettingsTab() {
                     <label className="text-xs font-bold text-gray-700">Max Diskon</label>
                     <input
                       type="number"
+                      min="1"
                       value={promoForm.max_discount}
                       onChange={(e) => setPromoForm({ ...promoForm, max_discount: e.target.value })}
                       className="w-full mt-1 p-2.5 border rounded-xl text-sm"
@@ -1133,6 +1282,8 @@ export default function SettingsTab() {
                   <label className="text-xs font-bold text-gray-700">Batas Penggunaan</label>
                   <input
                     type="number"
+                    min="1"
+                    step="1"
                     value={promoForm.usage_limit}
                     onChange={(e) => setPromoForm({ ...promoForm, usage_limit: e.target.value })}
                     className="w-full mt-1 p-2.5 border rounded-xl text-sm"
@@ -1153,9 +1304,17 @@ export default function SettingsTab() {
                 </div>
                 <Button
                   type="submit"
-                  className="w-full bg-blue-600 hover:bg-blue-700 text-white rounded-xl"
+                  disabled={savingPromo}
+                  className="w-full bg-blue-600 hover:bg-blue-700 text-white rounded-xl disabled:opacity-70"
                 >
-                  Simpan Promo
+                  {savingPromo ? (
+                    <>
+                      <Loader2 className="w-4 h-4 mr-2 animate-spin" />
+                      Menyimpan...
+                    </>
+                  ) : (
+                    'Simpan Promo'
+                  )}
                 </Button>
               </form>
             )}

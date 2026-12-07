@@ -9,7 +9,7 @@ export interface CurrentUserPayload {
 /** Subset used by admin service to block status transitions */
 export const ADMIN_TERMINAL_STATUSES = ['delivered', 'cancelled', 'refunded', 'returned'] as const;
 /** Subset used by biteship webhooks to skip already-terminal orders */
-export const BITESHIP_TERMINAL_STATUSES = ['delivered', 'cancelled', 'returned'] as const;
+export const BITESHIP_TERMINAL_STATUSES = ['delivered', 'cancelled', 'refunded', 'returned'] as const;
 /** Subset used by payment webhooks - only truly final states where no further payment transitions make sense */
 export const PAYMENT_TERMINAL_STATUSES = ['delivered', 'cancelled', 'refunded', 'returned'] as const;
 

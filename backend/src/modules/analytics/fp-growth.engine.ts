@@ -96,12 +96,16 @@ export function runFpGrowth(
   minSupport: number,
   minConfidence: number,
 ): FpGrowthResult | null {
-  const numTransactions = transactions.length;
+  const uniqueTransactions = transactions
+    .map((basket) => Array.from(new Set(basket)))
+    .filter((basket) => basket.length > 0);
+  const numTransactions = uniqueTransactions.length;
+  if (numTransactions === 0) return null;
   const minSupportCount = Math.ceil(minSupport * numTransactions);
 
   // --- Step 1: count item frequencies ---
   const itemFrequencies: Record<string, number> = {};
-  transactions.forEach((basket) => {
+  uniqueTransactions.forEach((basket) => {
     basket.forEach((item) => { itemFrequencies[item] = (itemFrequencies[item] || 0) + 1; });
   });
 
@@ -130,7 +134,7 @@ export function runFpGrowth(
 
   const processStep3_orderedTransactions: Array<{ original: string[]; ordered: string[] }> = [];
 
-  transactions.forEach((basket) => {
+  uniqueTransactions.forEach((basket) => {
     const filteredSorted = basket
       .filter((item) => itemOrder.has(item))
       .sort((a, b) => itemOrder.get(a)! - itemOrder.get(b)!);

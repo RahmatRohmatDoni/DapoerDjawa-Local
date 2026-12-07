@@ -76,12 +76,13 @@ export default function DashboardClient({ initialStats }: DashboardClientProps) 
           .select('role')
           .eq('id_user', session.user.id)
           .maybeSingle();
-        if (profileError || !profile || (profile.role !== 'admin' && profile.role !== 'owner')) {
-          if (isMounted) router.replace('/login');
+        const normalizedRole = profile?.role?.toLowerCase();
+        if (profileError || !profile || (normalizedRole !== 'admin' && normalizedRole !== 'owner')) {
+          if (isMounted) router.replace('/');
           return;
         }
         if (!isMounted) return;
-        const userRole = profile.role as Role;
+        const userRole = normalizedRole as Role;
         setRole(userRole);
         setActiveTab(userRole === 'owner' ? 'overview' : 'orders');
       } catch {

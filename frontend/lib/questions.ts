@@ -85,7 +85,7 @@ export const QUESTIONS: SiteQuestion[] = [
     id: 'estimasi-pengiriman',
     question: 'Berapa lama estimasi pengiriman?',
     answer:
-      'Estimasi pengiriman tergantung lokasi tujuan dan kurir yang dipilih. Umumnya pengiriman memakan waktu 2-5 hari kerja untuk wilayah Pulau Jawa dan 5-10 hari kerja untuk luar Pulau Jawa.',
+      'Estimasi pengiriman dari Balikpapan tergantung lokasi tujuan dan kurir yang dipilih. Umumnya 1-2 hari kerja untuk dalam Kota Balikpapan, 3-5 hari kerja untuk Pulau Jawa, dan 3-7 hari kerja untuk wilayah luar Kalimantan.',
     source: 'existing',
     category: 'Pengiriman',
     routes: ['/faq'],

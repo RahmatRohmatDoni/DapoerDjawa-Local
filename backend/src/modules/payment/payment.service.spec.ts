@@ -2,8 +2,9 @@ import * as crypto from 'crypto';
 
 import { Test, TestingModule } from '@nestjs/testing';
 import { ConfigService } from '@nestjs/config';
-import { BadGatewayException, BadRequestException, ForbiddenException, NotFoundException } from '@nestjs/common';
+import { BadGatewayException, BadRequestException, ForbiddenException, InternalServerErrorException, NotFoundException } from '@nestjs/common';
 
+import { PaymentController } from './payment.controller';
 import { PaymentService } from './payment.service';
 import { SupabaseService } from '../../config/supabase.config';
 
@@ -259,8 +260,9 @@ describe('PaymentService', () => {
 
     function mockOrderFetchAndUpdate(
       fetchData: Record<string, unknown> | null,
-      updateResult: { data: unknown[]; error: unknown } = { data: [{ id: 'order-123' }], error: null },
+      updateResult: { data: unknown; error: unknown } = { data: { id: 'order-123' }, error: null },
       itemsResult: { data: unknown[] | null; error: unknown } = { data: [], error: null },
+      promoData: { promo_code: string | null; discount: number } = { promo_code: null, discount: 0 },
     ) {
       let callCount = 0;
       mockFrom.mockImplementation((table: string) => {
@@ -276,13 +278,25 @@ describe('PaymentService', () => {
               }),
             };
           }
-          // Second call: update order
-          return {
-            update: jest.fn().mockReturnValue({
-              eq: jest.fn().mockReturnValue({
-                not: jest.fn().mockReturnValue({
-                  select: jest.fn().mockResolvedValue(updateResult),
+          // Second call: optimistic status-locked update
+          if (callCount === 2) {
+            return {
+              update: jest.fn().mockReturnValue({
+                eq: jest.fn().mockReturnValue({
+                  eq: jest.fn().mockReturnValue({
+                    select: jest.fn().mockReturnValue({
+                      maybeSingle: jest.fn().mockResolvedValue(updateResult),
+                    }),
+                  }),
                 }),
+              }),
+            };
+          }
+          // Third call: promo_code lookup for restore
+          return {
+            select: jest.fn().mockReturnValue({
+              eq: jest.fn().mockReturnValue({
+                single: jest.fn().mockResolvedValue({ data: promoData, error: null }),
               }),
             }),
           };
@@ -319,10 +333,16 @@ describe('PaymentService', () => {
       await expect(service.handleWebhook(payload)).rejects.toThrow(ForbiddenException);
     });
 
+    it('should throw ForbiddenException for multibyte UTF-8 signature without RangeError', async () => {
+      const payload = buildPayload({ signature_key: 'é'.repeat(128) });
+      mockOrderFetch(null);
+      await expect(service.handleWebhook(payload)).rejects.toThrow(ForbiddenException);
+    });
+
     it('should process settlement notification without double-decrementing stock', async () => {
       mockOrderFetchAndUpdate(
         { id: 'order-123', grand_total: 150000, status: 'pending' },
-        { data: [{ id: 'order-123' }], error: null },
+        { data: { id: 'order-123' }, error: null },
         { data: [{ variant_id: 'v1', qty: 2 }, { variant_id: 'v2', qty: 1 }], error: null },
       );
       mockRpc.mockResolvedValue({ error: null });
@@ -336,49 +356,10 @@ describe('PaymentService', () => {
     });
 
     it('should process expire notification as cancelled', async () => {
-      let ordersCallCount = 0;
-      let itemsCallCount = 0;
-      mockFrom.mockImplementation((table: string) => {
-        if (table === 'orders') {
-          ordersCallCount++;
-          if (ordersCallCount === 1) {
-            return {
-              select: jest.fn().mockReturnValue({
-                eq: jest.fn().mockReturnValue({
-                  single: jest.fn().mockResolvedValue({ data: { id: 'order-123', grand_total: 150000, status: 'pending' }, error: null }),
-                }),
-              }),
-            };
-          }
-          if (ordersCallCount === 2) {
-            return {
-              update: jest.fn().mockReturnValue({
-                eq: jest.fn().mockReturnValue({
-                  not: jest.fn().mockReturnValue({
-                    select: jest.fn().mockResolvedValue({ data: [{ id: 'order-123' }], error: null }),
-                  }),
-                }),
-              }),
-            };
-          }
-          // 3rd orders call: fetch promo_code for restore
-          return {
-            select: jest.fn().mockReturnValue({
-              eq: jest.fn().mockReturnValue({
-                single: jest.fn().mockResolvedValue({ data: { promo_code: null, discount: 0 }, error: null }),
-              }),
-            }),
-          };
-        }
-        if (table === 'order_items') {
-          return {
-            select: jest.fn().mockReturnValue({
-              eq: jest.fn().mockResolvedValue({ data: [], error: null }),
-            }),
-          };
-        }
-        return {};
-      });
+      mockOrderFetchAndUpdate(
+        { id: 'order-123', grand_total: 150000, status: 'pending' },
+        { data: { id: 'order-123' }, error: null },
+      );
 
       const result = await service.handleWebhook(buildPayload({
         transaction_status: 'expire',
@@ -388,53 +369,63 @@ describe('PaymentService', () => {
     });
 
     it('should process deny notification as cancelled', async () => {
-      let ordersCallCount = 0;
-      mockFrom.mockImplementation((table: string) => {
-        if (table === 'orders') {
-          ordersCallCount++;
-          if (ordersCallCount === 1) {
-            return {
-              select: jest.fn().mockReturnValue({
-                eq: jest.fn().mockReturnValue({
-                  single: jest.fn().mockResolvedValue({ data: { id: 'order-123', grand_total: 150000, status: 'pending' }, error: null }),
-                }),
-              }),
-            };
-          }
-          if (ordersCallCount === 2) {
-            return {
-              update: jest.fn().mockReturnValue({
-                eq: jest.fn().mockReturnValue({
-                  not: jest.fn().mockReturnValue({
-                    select: jest.fn().mockResolvedValue({ data: [{ id: 'order-123' }], error: null }),
-                  }),
-                }),
-              }),
-            };
-          }
-          return {
-            select: jest.fn().mockReturnValue({
-              eq: jest.fn().mockReturnValue({
-                single: jest.fn().mockResolvedValue({ data: { promo_code: null, discount: 0 }, error: null }),
-              }),
-            }),
-          };
-        }
-        if (table === 'order_items') {
-          return {
-            select: jest.fn().mockReturnValue({
-              eq: jest.fn().mockResolvedValue({ data: [], error: null }),
-            }),
-          };
-        }
-        return {};
-      });
+      mockOrderFetchAndUpdate(
+        { id: 'order-123', grand_total: 150000, status: 'pending' },
+        { data: { id: 'order-123' }, error: null },
+      );
 
       const result = await service.handleWebhook(buildPayload({
         transaction_status: 'deny',
       }));
 
       expect(result.status).toBe('cancelled');
+    });
+
+    it('should map capture + fraud_status deny to cancelled', async () => {
+      mockOrderFetchAndUpdate(
+        { id: 'order-123', grand_total: 150000, status: 'pending' },
+        { data: { id: 'order-123' }, error: null },
+      );
+
+      const result = await service.handleWebhook(buildPayload({
+        transaction_status: 'capture',
+        fraud_status: 'deny',
+      }));
+
+      expect(result.status).toBe('cancelled');
+    });
+
+    it('should map partial_refund and chargeback to refunded', async () => {
+      for (const txStatus of ['partial_refund', 'chargeback']) {
+        mockOrderFetchAndUpdate(
+          { id: 'order-123', grand_total: 150000, status: 'paid' },
+          { data: { id: 'order-123' }, error: null },
+        );
+
+        const result = await service.handleWebhook(buildPayload({
+          transaction_status: txStatus,
+        }));
+
+        expect(result.status).toBe('refunded');
+      }
+    });
+
+    it('should ignore expire/cancel webhooks for already paid or shipped orders (retried Snap protection)', async () => {
+      for (const existingStatus of ['paid', 'shipped', 'cancel_requested']) {
+        mockRpc.mockClear();
+        mockOrderFetchAndUpdate(
+          { id: 'order-123', grand_total: 150000, status: existingStatus },
+        );
+
+        const result = await service.handleWebhook(buildPayload({
+          transaction_status: 'expire',
+        }));
+
+        expect(result.success).toBe(true);
+        expect(result.status).toBe(existingStatus);
+        expect(result.message).toContain('sudah diproses sebelumnya');
+        expect(mockRpc).not.toHaveBeenCalled();
+      }
     });
 
     it('should return idempotent response when order already in terminal status', async () => {
@@ -482,60 +473,27 @@ describe('PaymentService', () => {
       await expect(service.handleWebhook(buildPayload())).rejects.toThrow(NotFoundException);
     });
 
-    it('should return idempotent response when update matches zero rows (already processed)', async () => {
+    it('should return idempotent response without restoring stock when optimistic status lock matches zero rows', async () => {
       mockOrderFetchAndUpdate(
         { id: 'order-123', grand_total: 150000, status: 'pending' },
-        { data: [], error: null }, // zero updated rows
+        { data: null, error: null }, // zero updated rows (status changed concurrently)
+        { data: [{ variant_id: 'v1', qty: 2 }], error: null },
       );
 
-      const result = await service.handleWebhook(buildPayload());
+      const result = await service.handleWebhook(buildPayload({ transaction_status: 'expire' }));
 
       expect(result.success).toBe(true);
       expect(result.message).toContain('sudah diproses sebelumnya');
+      expect(mockRpc).not.toHaveBeenCalled();
     });
 
     it('should restore stock and promo on expire notification when order has items', async () => {
-      let ordersCallCount = 0;
-      mockFrom.mockImplementation((table: string) => {
-        if (table === 'orders') {
-          ordersCallCount++;
-          if (ordersCallCount === 1) {
-            return {
-              select: jest.fn().mockReturnValue({
-                eq: jest.fn().mockReturnValue({
-                  single: jest.fn().mockResolvedValue({ data: { id: 'order-123', grand_total: 150000, status: 'pending' }, error: null }),
-                }),
-              }),
-            };
-          }
-          if (ordersCallCount === 2) {
-            return {
-              update: jest.fn().mockReturnValue({
-                eq: jest.fn().mockReturnValue({
-                  not: jest.fn().mockReturnValue({
-                    select: jest.fn().mockResolvedValue({ data: [{ id: 'order-123' }], error: null }),
-                  }),
-                }),
-              }),
-            };
-          }
-          return {
-            select: jest.fn().mockReturnValue({
-              eq: jest.fn().mockReturnValue({
-                single: jest.fn().mockResolvedValue({ data: { promo_code: null, discount: 0 }, error: null }),
-              }),
-            }),
-          };
-        }
-        if (table === 'order_items') {
-          return {
-            select: jest.fn().mockReturnValue({
-              eq: jest.fn().mockResolvedValue({ data: [{ variant_id: 'v1', qty: 2 }], error: null }),
-            }),
-          };
-        }
-        return {};
-      });
+      mockOrderFetchAndUpdate(
+        { id: 'order-123', grand_total: 150000, status: 'pending' },
+        { data: { id: 'order-123' }, error: null },
+        { data: [{ variant_id: 'v1', qty: 2 }], error: null },
+        { promo_code: 'HEMAT', discount: 10000 },
+      );
       mockRpc.mockResolvedValue({ error: null });
 
       const result = await service.handleWebhook(buildPayload({
@@ -544,12 +502,13 @@ describe('PaymentService', () => {
 
       expect(result.status).toBe('cancelled');
       expect(mockRpc).toHaveBeenCalledWith('restore_stock', { p_variant_id: 'v1', p_qty: 2 });
+      expect(mockRpc).toHaveBeenCalledWith('decrement_promo_usage', { p_promo_code: 'HEMAT' });
     });
 
     it('should resolve payment method for echannel as Mandiri Bill Payment', async () => {
       mockOrderFetchAndUpdate(
         { id: 'order-123', grand_total: 150000, status: 'pending' },
-        { data: [{ id: 'order-123' }], error: null },
+        { data: { id: 'order-123' }, error: null },
       );
 
       const result = await service.handleWebhook(buildPayload({
@@ -565,7 +524,7 @@ describe('PaymentService', () => {
       const retryMidtransId = `${baseUuid}-m1abc`;
       mockOrderFetchAndUpdate(
         { id: baseUuid, grand_total: 150000, status: 'pending' },
-        { data: [{ id: baseUuid }], error: null },
+        { data: { id: baseUuid }, error: null },
       );
 
       const result = await service.handleWebhook(buildPayload({
@@ -589,6 +548,30 @@ describe('PaymentService', () => {
       expect(result.status).toBe('cancel_requested');
       expect(result.message).toContain('sudah diproses sebelumnya');
       expect(mockRpc).not.toHaveBeenCalled();
+    });
+  });
+
+  // ───── PaymentController.handleWebhook ─────
+
+  describe('PaymentController.handleWebhook', () => {
+    it('throws InternalServerErrorException (500) on transient DB errors so Midtrans retries', async () => {
+      const mockPaymentService = {
+        handleWebhook: jest.fn().mockRejectedValue(new Error('connection reset')),
+      };
+      const controller = new PaymentController(mockPaymentService as unknown as PaymentService);
+
+      await expect(controller.handleWebhook({ order_id: 'o1', transaction_status: 'settlement' }))
+        .rejects.toThrow(InternalServerErrorException);
+    });
+
+    it('re-throws ForbiddenException (403) for invalid signature or amount mismatch', async () => {
+      const mockPaymentService = {
+        handleWebhook: jest.fn().mockRejectedValue(new ForbiddenException('Signature tidak valid')),
+      };
+      const controller = new PaymentController(mockPaymentService as unknown as PaymentService);
+
+      await expect(controller.handleWebhook({ order_id: 'o1' }))
+        .rejects.toThrow(ForbiddenException);
     });
   });
 

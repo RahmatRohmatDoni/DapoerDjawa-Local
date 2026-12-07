@@ -1,4 +1,4 @@
-import { BadRequestException, Body, Controller, ForbiddenException, Get, HttpCode, HttpStatus, Logger, NotFoundException, Post, UseGuards } from '@nestjs/common';
+import { BadRequestException, Body, Controller, ForbiddenException, Get, HttpCode, HttpStatus, InternalServerErrorException, Logger, NotFoundException, Post, UseGuards } from '@nestjs/common';
 import { SkipThrottle } from '@nestjs/throttler';
 
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
@@ -36,8 +36,8 @@ export class PaymentController {
         `Webhook processing failed | order_id=${orderId} transaction_status=${txStatus}`,
         error instanceof Error ? error.stack : String(error),
       );
-      // Return 200 only for already-processed or non-retriable internal errors
-      return { success: false, message: 'Webhook error logged', order_id: orderId };
+      // Return 500 on unexpected/DB errors so Midtrans retries transient outages
+      throw new InternalServerErrorException('Gagal memproses webhook pembayaran');
     }
   }
 

@@ -1,5 +1,4 @@
 import { BadRequestException, ConflictException, Injectable, InternalServerErrorException, Logger, NotFoundException, Optional } from '@nestjs/common';
-import { ConfigService } from '@nestjs/config';
 
 import { SupabaseService } from '../../config/supabase.config';
 import { ADMIN_TERMINAL_STATUSES, CurrentUserPayload } from '../../types';
@@ -10,6 +9,11 @@ import { CreateProductDto } from './dto/create-product.dto';
 import { UpdateProductDto } from './dto/update-product.dto';
 
 const ADMIN_FIELDS = 'id_user, nama_user, no_hp, alamat, created_at, role, email';
+const VARIANT_SELECT_FIELDS = 'id, produk_id, ukuran, price, stok, berat, tinggi, diameter, img, foto_2, foto_3, produk(nama_produk, deskripsi)';
+
+function escapeIlike(value: string): string {
+  return value.replace(/[\\%_]/g, '\\$&');
+}
 
 @Injectable()
 export class AdminService {
@@ -17,7 +21,6 @@ export class AdminService {
 
   constructor(
     private supabaseService: SupabaseService,
-    private configService: ConfigService,
     private auditService: AuditService,
     @Optional() private paymentService?: PaymentService,
   ) {}
@@ -41,33 +44,40 @@ export class AdminService {
     caller?: CurrentUserPayload,
   ) {
     const supabaseAdmin = this.supabaseService.adminClient;
-    const finalNama = namaUser || email.split('@')[0];
-    const inviteRedirectUrl = `${frontendUrl}/invite`;
+    const normalizedEmail = email.trim().toLowerCase();
+    const escapedEmail = escapeIlike(normalizedEmail);
+    const finalNama = namaUser || normalizedEmail.split('@')[0];
+    const primaryOrigin = (frontendUrl || 'http://localhost:3000')
+      .split(',')[0]
+      .trim()
+      .replace(/\/+$/, '');
+    const inviteRedirectUrl = `${primaryOrigin}/invite`;
 
     const { data: existingProfile, error: profileError } = await supabaseAdmin
       .from('users')
       .select('id_user, email, role')
-      .ilike('email', email)
+      .ilike('email', escapedEmail)
       .maybeSingle();
     if (profileError) throw new InternalServerErrorException(profileError?.message || 'Failed to create profile');
 
     if (existingProfile) {
-      if (existingProfile.role === 'admin' || existingProfile.role === 'owner') {
+      const existingRole = existingProfile.role?.toLowerCase();
+      if (existingRole === 'admin' || existingRole === 'owner') {
         throw new ConflictException(`User dengan email tersebut sudah terdaftar dengan role ${existingProfile.role}.`);
       }
       // Only update role — keep existing user's name, phone, address
       const { data: userData, error: userError } = await supabaseAdmin
         .from('users')
         .update({ role: 'admin' })
-        .ilike('email', email)
+        .eq('id_user', existingProfile.id_user)
         .select(ADMIN_FIELDS)
         .single();
       if (userError) throw new InternalServerErrorException(userError?.message || 'Database error');
       if (caller) {
-        this.auditService.log({
+        await this.auditService.log({
           user_id: caller.id, user_email: caller.email, user_role: caller.role,
           action: 'create_admin', entity_type: 'admin', entity_id: existingProfile.id_user,
-          details: { email, promoted: true },
+          details: { email: normalizedEmail, promoted: true },
         });
       }
       return {
@@ -79,40 +89,20 @@ export class AdminService {
       };
     }
 
-    // Look up auth user by email directly (no need to load ALL users)
-    let authUserId: string | null = null;
-    {
-      const { data: lookupData, error: lookupError } = await supabaseAdmin
-        .from('users')
-        .select('id_user')
-        .eq('email', email)
-        .maybeSingle();
-      if (lookupError) {
-        this.logger.warn(`User lookup by email failed: ${lookupError.message}`);
-      }
-      authUserId = lookupData?.id_user ?? null;
-    }
-
     const invitationMetadata = { nama_user: finalNama, role: 'admin', invitation_type: 'admin_invitation' };
-
-    if (!authUserId) {
-      const { data: invited, error: inviteError } = await supabaseAdmin.auth.admin.inviteUserByEmail(email, {
-        redirectTo: inviteRedirectUrl,
-        data: invitationMetadata,
-      });
-      if (inviteError || !invited.user) throw new InternalServerErrorException(inviteError?.message || 'Failed to send invitation');
-      authUserId = invited.user.id;
-    } else {
-      const { error: updateError } = await supabaseAdmin.auth.admin.updateUserById(authUserId, {
-        user_metadata: invitationMetadata,
-      });
-      if (updateError) throw new InternalServerErrorException(updateError?.message || 'Database error');
+    const { data: invited, error: inviteError } = await supabaseAdmin.auth.admin.inviteUserByEmail(normalizedEmail, {
+      redirectTo: inviteRedirectUrl,
+      data: invitationMetadata,
+    });
+    if (inviteError || !invited.user) {
+      throw new InternalServerErrorException(inviteError?.message || 'Failed to send invitation');
     }
+    const authUserId = invited.user.id;
 
     const { data: userData, error: userError } = await supabaseAdmin
       .from('users')
       .upsert(
-        { id_user: authUserId, nama_user: finalNama, no_hp: noHp, alamat, role: 'admin', email },
+        { id_user: authUserId, nama_user: finalNama, no_hp: noHp, alamat, role: 'admin', email: normalizedEmail },
         { onConflict: 'id_user' },
       )
       .select(ADMIN_FIELDS)
@@ -120,10 +110,10 @@ export class AdminService {
     if (userError) throw new InternalServerErrorException(userError?.message || 'Database error');
 
     if (caller) {
-      this.auditService.log({
+      await this.auditService.log({
         user_id: caller.id, user_email: caller.email, user_role: caller.role,
-        action: 'create_admin', entity_type: 'admin', entity_id: authUserId!,
-        details: { email, invited: true },
+        action: 'create_admin', entity_type: 'admin', entity_id: authUserId,
+        details: { email: normalizedEmail, invited: true },
       });
     }
 
@@ -135,10 +125,11 @@ export class AdminService {
     };
   }
 
-  async updateAdminName(userId: string, name: string) {
+  async updateAdminName(userId: string, name: string, caller?: CurrentUserPayload) {
+    const trimmedName = name.trim();
     const { data, error } = await this.supabaseService.adminClient
       .from('users')
-      .update({ nama_user: name })
+      .update({ nama_user: trimmedName })
       .eq('id_user', userId)
       .in('role', ['admin', 'owner'])
       .select(ADMIN_FIELDS)
@@ -146,6 +137,17 @@ export class AdminService {
     if (error) {
       this.logger.error('Failed to update admin name:', error.message);
       throw new ConflictException('Gagal memperbarui nama admin');
+    }
+    if (caller) {
+      await this.auditService.log({
+        user_id: caller.id,
+        user_email: caller.email,
+        user_role: caller.role,
+        action: 'update_admin_name',
+        entity_type: 'admin',
+        entity_id: userId,
+        details: { nama_user: trimmedName },
+      });
     }
     return { success: true, data };
   }
@@ -204,13 +206,12 @@ export class AdminService {
 
   private static readonly VALID_STATUSES = ['pending', 'paid', 'shipped', 'delivered', 'cancelled', 'refunded', 'returned', 'cancel_requested'];
   private static readonly TERMINAL_STATUSES = ADMIN_TERMINAL_STATUSES as readonly string[];
-  private static readonly CANCELLABLE_STATUSES = ['pending', 'paid', 'cancel_requested'];
   private static readonly VALID_TRANSITIONS: Record<string, string[]> = {
     draft: ['pending', 'cancelled'],
     pending: ['paid', 'cancelled'],
     paid: ['shipped', 'cancelled', 'refunded', 'cancel_requested'],
     cancel_requested: ['paid', 'cancelled', 'refunded'],
-    shipped: ['delivered'],
+    shipped: ['delivered', 'returned'],
   };
 
   /**
@@ -249,11 +250,13 @@ export class AdminService {
       throw new ConflictException(`Pesanan sudah berstatus "${currentStatus}" dan tidak dapat diubah.`);
     }
 
-    // Validasi transisi status yang diizinkan
+    // Validasi transisi status yang diizinkan (fail-closed untuk status tak dikenal)
     const allowedNext = AdminService.VALID_TRANSITIONS[currentStatus];
-    if (allowedNext && !allowedNext.includes(status)) {
+    if (!allowedNext || !allowedNext.includes(status)) {
       throw new ConflictException(
-        `Pesanan dengan status "${currentStatus}" tidak dapat diubah ke "${status}". Status yang diizinkan: ${allowedNext.join(', ')}`,
+        allowedNext
+          ? `Pesanan dengan status "${currentStatus}" tidak dapat diubah ke "${status}". Status yang diizinkan: ${allowedNext.join(', ')}`
+          : `Pesanan dengan status "${currentStatus}" tidak dapat diubah ke "${status}".`,
       );
     }
 
@@ -272,32 +275,62 @@ export class AdminService {
     // 2. THEN restore stock on cancel/refund
     if (['cancelled', 'refunded'].includes(status) && ['draft', 'pending', 'paid', 'cancel_requested'].includes(currentStatus)) {
       const restoreRpc = ['paid', 'cancel_requested'].includes(currentStatus) ? 'increment_stock' : 'restore_stock';
+      const restoredItems: Array<{ variant_id: string; qty: number }> = [];
+
+      const compensateRestoredStock = async () => {
+        for (const restored of restoredItems) {
+          try {
+            const { error: compErr } = await supabase.rpc('reserve_stock', {
+              p_variant_id: restored.variant_id,
+              p_qty: restored.qty,
+            });
+            if (compErr) {
+              this.logger.error(
+                `Failed to compensate stock restore for variant ${restored.variant_id} (order ${orderId}): ${compErr.message}`,
+              );
+            }
+          } catch (compEx) {
+            this.logger.error(`Failed to compensate stock restore for variant ${restored.variant_id} (order ${orderId})`, compEx);
+          }
+        }
+      };
+
       try {
-        const { data: items } = await supabase
+        const { data: items, error: itemsError } = await supabase
           .from('order_items')
           .select('variant_id, qty')
           .eq('order_id', orderId);
+        if (itemsError) {
+          this.logger.error('Failed to fetch order items for stock restore, rolling back status:', itemsError);
+          await supabase.from('orders').update({ status: currentStatus }).eq('id', orderId);
+          throw new InternalServerErrorException('Gagal memuat item pesanan untuk pengembalian stok, status dikembalikan');
+        }
         if (items?.length) {
-          const results = await Promise.all(
-            items.map((item) =>
-              supabase.rpc(restoreRpc, {
-                p_variant_id: item.variant_id,
-                p_qty: item.qty,
-              }),
-            ),
-          );
-          const failedRpc = results.find((r) => r.error);
-          if (failedRpc) {
-            this.logger.error('Failed to restore stock, rolling back status:', failedRpc.error);
-            // Rollback status
-            await supabase.from('orders').update({ status: currentStatus }).eq('id', orderId);
-            throw new InternalServerErrorException('Gagal mengembalikan stok, status dikembalikan');
+          for (const item of items) {
+            if (!item.variant_id) continue;
+            const { error: rpcError } = await supabase.rpc(restoreRpc, {
+              p_variant_id: item.variant_id,
+              p_qty: item.qty,
+            });
+            if (rpcError) {
+              this.logger.error(
+                `Failed to restore stock (${restoreRpc}) for variant ${item.variant_id} (order ${orderId}), rolling back:`,
+                rpcError,
+              );
+              await compensateRestoredStock();
+              await supabase.from('orders').update({ status: currentStatus }).eq('id', orderId);
+              throw new InternalServerErrorException('Gagal mengembalikan stok, status dikembalikan');
+            }
+            restoredItems.push({ variant_id: item.variant_id, qty: item.qty });
           }
-          this.logger.log(`Stock restored (${restoreRpc}) for cancelled order ${orderId}`);
+          if (restoredItems.length > 0) {
+            this.logger.log(`Stock restored (${restoreRpc}) for cancelled order ${orderId}`);
+          }
         }
       } catch (err) {
         if (err instanceof InternalServerErrorException) throw err;
         this.logger.error('Failed to restore stock:', err);
+        await compensateRestoredStock();
         await supabase.from('orders').update({ status: currentStatus }).eq('id', orderId);
         throw new InternalServerErrorException('Gagal mengembalikan stok, status dikembalikan');
       }
@@ -316,7 +349,7 @@ export class AdminService {
 
     // 4. Audit log
     if (caller) {
-      this.auditService.log({
+      await this.auditService.log({
         user_id: caller.id,
         user_email: caller.email,
         user_role: caller.role,
@@ -349,7 +382,7 @@ export class AdminService {
       throw new ConflictException('Gagal mengubah role');
     }
 
-    this.auditService.log({
+    await this.auditService.log({
       user_id: caller.id, user_email: caller.email, user_role: caller.role,
       action: newRole === 'user' ? 'delete_admin' : 'create_admin',
       entity_type: 'admin', entity_id: userId,
@@ -365,14 +398,17 @@ export class AdminService {
     const deskripsi = (dto.deskripsi || '').trim();
     const ukuran = dto.ukuran.trim();
 
-    let finalImg = dto.img ?? null;
-    let finalFoto2 = dto.foto_2 ?? null;
-    let finalFoto3 = dto.foto_3 ?? null;
+    if (!namaProduk) throw new BadRequestException('Nama produk wajib diisi.');
+    if (!ukuran) throw new BadRequestException('Ukuran / varian wajib diisi.');
+
+    let finalImg = dto.img?.trim() || null;
+    let finalFoto2 = dto.foto_2?.trim() || null;
+    let finalFoto3 = dto.foto_3?.trim() || null;
 
     const { data: existingProduct, error: searchError } = await supabase
       .from('produk')
       .select('id')
-      .ilike('nama_produk', namaProduk)
+      .ilike('nama_produk', escapeIlike(namaProduk))
       .maybeSingle();
 
     if (searchError && searchError.code !== 'PGRST116') {
@@ -453,7 +489,7 @@ export class AdminService {
     }
 
     if (caller) {
-      this.auditService.log({
+      await this.auditService.log({
         user_id: caller.id,
         user_email: caller.email,
         user_role: caller.role,
@@ -480,7 +516,11 @@ export class AdminService {
     if (!existing) throw new NotFoundException('Varian produk tidak ditemukan');
 
     const parentUpdate: Record<string, unknown> = {};
-    if (dto.nama_produk !== undefined) parentUpdate.nama_produk = dto.nama_produk.trim();
+    if (dto.nama_produk !== undefined) {
+      const trimmedNama = dto.nama_produk.trim();
+      if (!trimmedNama) throw new BadRequestException('Nama produk tidak boleh kosong.');
+      parentUpdate.nama_produk = trimmedNama;
+    }
     if (dto.deskripsi !== undefined) parentUpdate.deskripsi = dto.deskripsi.trim();
 
     if (Object.keys(parentUpdate).length > 0) {
@@ -492,7 +532,11 @@ export class AdminService {
     }
 
     const variantUpdate: Record<string, unknown> = {};
-    if (dto.ukuran !== undefined) variantUpdate.ukuran = dto.ukuran.trim();
+    if (dto.ukuran !== undefined) {
+      const trimmedUkuran = dto.ukuran.trim();
+      if (!trimmedUkuran) throw new BadRequestException('Ukuran / varian tidak boleh kosong.');
+      variantUpdate.ukuran = trimmedUkuran;
+    }
     if (dto.price !== undefined) variantUpdate.price = dto.price;
     if (dto.stok !== undefined) variantUpdate.stok = dto.stok;
     if (dto.berat !== undefined) variantUpdate.berat = dto.berat;
@@ -502,23 +546,33 @@ export class AdminService {
     if (dto.foto_2 !== undefined) variantUpdate.foto_2 = dto.foto_2;
     if (dto.foto_3 !== undefined) variantUpdate.foto_3 = dto.foto_3;
 
-    let updated: Record<string, unknown> = existing as unknown as Record<string, unknown>;
+    let updated: Record<string, unknown>;
     if (Object.keys(variantUpdate).length > 0) {
       const { data: variantData, error: variantError } = await supabase
         .from('produk_varian')
         .update(variantUpdate)
         .eq('id', variantId)
-        .select('id, produk_id, ukuran, price, stok, berat, tinggi, diameter, img, foto_2, foto_3')
+        .select(VARIANT_SELECT_FIELDS)
         .single();
       if (variantError || !variantData) {
         throw new InternalServerErrorException(`Gagal memperbarui varian: ${variantError?.message || 'Database error'}`);
       }
       updated = variantData as unknown as Record<string, unknown>;
+    } else {
+      const { data: freshVariant, error: refetchError } = await supabase
+        .from('produk_varian')
+        .select(VARIANT_SELECT_FIELDS)
+        .eq('id', variantId)
+        .single();
+      if (refetchError || !freshVariant) {
+        throw new InternalServerErrorException(`Gagal memuat varian terbaru: ${refetchError?.message || 'Database error'}`);
+      }
+      updated = freshVariant as unknown as Record<string, unknown>;
     }
 
     const joinedProduk = existing.produk as unknown as { nama_produk?: string } | null;
     if (caller) {
-      this.auditService.log({
+      await this.auditService.log({
         user_id: caller.id,
         user_email: caller.email,
         user_role: caller.role,
@@ -570,7 +624,7 @@ export class AdminService {
 
     const joinedProduk = existing.produk as unknown as { nama_produk?: string } | null;
     if (caller) {
-      this.auditService.log({
+      await this.auditService.log({
         user_id: caller.id,
         user_email: caller.email,
         user_role: caller.role,

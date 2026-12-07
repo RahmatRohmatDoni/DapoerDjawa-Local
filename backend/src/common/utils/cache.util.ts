@@ -5,6 +5,11 @@ interface CacheEntry<T> {
 
 export class MemoryCache {
   private store = new Map<string, CacheEntry<unknown>>();
+  private readonly maxEntries: number;
+
+  constructor(maxEntries = 500) {
+    this.maxEntries = Math.max(1, Math.floor(maxEntries));
+  }
 
   get<T>(key: string): T | null {
     const entry = this.store.get(key);
@@ -17,7 +22,22 @@ export class MemoryCache {
   }
 
   set<T>(key: string, data: T, ttlMs: number): void {
-    this.store.set(key, { data, expiry: Date.now() + ttlMs });
+    const now = Date.now();
+    if (this.store.has(key)) {
+      this.store.delete(key);
+    } else if (this.store.size >= this.maxEntries) {
+      for (const [k, v] of this.store) {
+        if (now > v.expiry) {
+          this.store.delete(k);
+        }
+      }
+      while (this.store.size >= this.maxEntries) {
+        const oldestKey = this.store.keys().next().value;
+        if (oldestKey === undefined) break;
+        this.store.delete(oldestKey);
+      }
+    }
+    this.store.set(key, { data, expiry: now + ttlMs });
   }
 
   delete(key: string): void {

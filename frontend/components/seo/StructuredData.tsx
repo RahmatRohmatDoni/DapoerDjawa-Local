@@ -30,7 +30,7 @@ export function buildRootGraph() {
     ],
     contactPoint: {
       '@type': 'ContactPoint',
-      telephone: '+6289538327063',
+      telephone: '+62895383270632',
       contactType: 'customer service',
       availableLanguage: ['id'],
     },
@@ -44,7 +44,7 @@ export function buildRootGraph() {
     image: `${STORE_DOMAIN}/logo.png`,
     description: STORE_DESCRIPTION,
     priceRange: 'Rp45.000 - Rp120.000',
-    telephone: '+6289538327063',
+    telephone: '+62895383270632',
     parentOrganization: { '@id': ORG_ID },
     address: {
       '@type': 'PostalAddress',

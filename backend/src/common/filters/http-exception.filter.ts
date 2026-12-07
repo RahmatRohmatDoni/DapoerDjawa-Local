@@ -28,6 +28,14 @@ export class HttpExceptionFilter implements ExceptionFilter {
     if (!(exception instanceof HttpException)) {
       if (exception instanceof Error) {
         this.logger.error(`[${method} ${url}] 500 - ${exception.message}`, exception.stack);
+      } else {
+        let serialized: string;
+        try {
+          serialized = typeof exception === 'string' ? exception : JSON.stringify(exception);
+        } catch {
+          serialized = String(exception);
+        }
+        this.logger.error(`[${method} ${url}] 500 - ${serialized}`);
       }
       return response.status(HttpStatus.INTERNAL_SERVER_ERROR).json({ error: fallback });
     }

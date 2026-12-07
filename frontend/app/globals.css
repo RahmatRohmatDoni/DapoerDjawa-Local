@@ -172,11 +172,15 @@
   100% { transform: scale(1); }
 }
 
-/* Suppress all focus outlines — clean production look */
-:focus,
-:focus-visible {
+/* Keep mouse focus clean while preserving accessible keyboard focus rings */
+:focus:not(:focus-visible) {
   outline: none;
   box-shadow: none;
+}
+
+:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
 }
 
 /* Layer base untuk menerapkan styling default ke tag HTML dasar */

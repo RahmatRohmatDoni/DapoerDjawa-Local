@@ -62,7 +62,7 @@ export default function InvitePage() {
           await new Promise((resolve) => setTimeout(resolve, 500));
         }
         if (!session) {
-          throw new Error(`Session tidak ditemukan. (Debug info: URL=${window.location.search || 'no-query'} Hash=${window.location.hash || 'no-hash'}) Buka ulang link invitation terbaru.`);
+          throw new Error('Session tidak ditemukan. Buka ulang link invitation terbaru.');
         }
         const authUser = session.user;
         if (!authUser.email) throw new Error('Email tidak ditemukan pada invitation.');
@@ -128,7 +128,7 @@ export default function InvitePage() {
       const { error: updateError } = await supabase.auth.updateUser({ password });
       if (updateError) throw new Error(updateError.message || 'Gagal mengatur password.');
       setSuccess('Password berhasil dibuat. Mengarahkan ke dashboard...');
-      setTimeout(() => router.replace('/'), 1200);
+      setTimeout(() => router.replace('/dashboard'), 1200);
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : 'Terjadi kesalahan saat membuat password.');
     } finally {

@@ -3,12 +3,14 @@
 import Image from 'next/image';
 import React, { useEffect, useRef, useState } from 'react';
 import {
+  AlertCircle,
   Plus,
   Edit,
   Trash2,
   Search,
   Image as ImageIcon,
   Loader2,
+  RefreshCw,
   X,
   Upload,
   ChevronLeft,
@@ -33,17 +35,17 @@ async function uploadProductImage(
   file: File | null,
   prefix: string,
   errorLabel: string,
-): Promise<string | null> {
+): Promise<{ publicUrl: string; storagePath: string } | null> {
   if (!file) return null;
   const fileExt = file.name.split('.').pop()?.toLowerCase() || 'jpg';
-  const safeExt = fileExt.replace(/[^a-z0-9]/g, '');
+  const safeExt = fileExt.replace(/[^a-z0-9]/g, '') || 'jpg';
   const fileName = `${prefix}-${crypto.randomUUID()}.${safeExt}`;
   const { error: uploadError } = await supabase.storage
     .from('foto-produk')
     .upload(fileName, file, { cacheControl: '3600', upsert: false, contentType: file.type });
   if (uploadError) throw new Error(`Gagal mengunggah ${errorLabel}: ${uploadError.message}`);
   const { data: publicUrlData } = supabase.storage.from('foto-produk').getPublicUrl(fileName);
-  return publicUrlData.publicUrl;
+  return { publicUrl: publicUrlData.publicUrl, storagePath: fileName };
 }
 
 type ProductVariant = {
@@ -97,6 +99,7 @@ export default function ProductsTab() {
   const [products, setProducts] = useState<ProductVariant[]>([]);
   const [searchTerm, setSearchTerm] = useState('');
   const [isLoading, setIsLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [refreshKey, setRefreshKey] = useState(0);
   const [currentPage, setCurrentPage] = useState(1);
   const ITEMS_PER_PAGE = 10;
@@ -131,6 +134,7 @@ export default function ProductsTab() {
     let isMounted = true;
     const loadProducts = async () => {
       setIsLoading(true);
+      setLoadError(null);
       const { data, error } = await supabase
         .from('produk_varian')
         .select(`
@@ -154,6 +158,7 @@ export default function ProductsTab() {
         .order('created_at', { ascending: false });
       if (!isMounted) return;
       if (error) {
+        setLoadError(error.message || 'Gagal memuat data produk dari database.');
         setProducts([]);
         setIsLoading(false);
         return;
@@ -188,13 +193,16 @@ export default function ProductsTab() {
     return () => { isMounted = false; };
   }, [refreshKey]);
 
-  const deleteImageIfUnused = async (imageUrl: string, column: 'img' | 'foto_2' | 'foto_3') => {
+  const deleteImageIfUnused = async (imageUrl: string) => {
     try {
-      const { data: sharedImages } = await supabase
-        .from('produk_varian')
-        .select('id')
-        .eq(column, imageUrl);
-      if (sharedImages && sharedImages.length === 0) {
+      const [imgRes, foto2Res, foto3Res] = await Promise.all([
+        supabase.from('produk_varian').select('id', { count: 'exact', head: true }).eq('img', imageUrl),
+        supabase.from('produk_varian').select('id', { count: 'exact', head: true }).eq('foto_2', imageUrl),
+        supabase.from('produk_varian').select('id', { count: 'exact', head: true }).eq('foto_3', imageUrl),
+      ]);
+      if (imgRes.error || foto2Res.error || foto3Res.error) return;
+      const totalRefs = (imgRes.count ?? 0) + (foto2Res.count ?? 0) + (foto3Res.count ?? 0);
+      if (totalRefs === 0) {
         const urlObj = new URL(imageUrl);
         const marker = '/foto-produk/';
         const idx = urlObj.pathname.indexOf(marker);
@@ -204,6 +212,24 @@ export default function ProductsTab() {
         }
       }
     } catch {
+    }
+  };
+
+  const clearOptionalImage = (imageSlot: 'detail' | 'macro'): void => {
+    if (imageSlot === 'detail') {
+      setImageFile2(null);
+      setImagePreview2((prev) => {
+        if (prev && !prev.startsWith('http')) URL.revokeObjectURL(prev);
+        return null;
+      });
+      if (fileInputRef2.current) fileInputRef2.current.value = '';
+    } else {
+      setImageFile3(null);
+      setImagePreview3((prev) => {
+        if (prev && !prev.startsWith('http')) URL.revokeObjectURL(prev);
+        return null;
+      });
+      if (fileInputRef3.current) fileInputRef3.current.value = '';
     }
   };
 
@@ -305,6 +331,7 @@ export default function ProductsTab() {
     if (!Number.isFinite(tinggi) || tinggi <= 0) { toast.add({ type: 'error', title: 'Tinggi kemasan tidak valid.' }); return; }
     if (!Number.isFinite(diameter) || diameter <= 0) { toast.add({ type: 'error', title: 'Lebar/diameter kemasan tidak valid.' }); return; }
     setIsSubmitting(true);
+    const newlyUploadedPaths: string[] = [];
     try {
       const { data: { session } } = await supabase.auth.getSession();
       if (!session?.access_token) {
@@ -315,11 +342,20 @@ export default function ProductsTab() {
       let finalImageUrl2 = imagePreview2 || null;
       let finalImageUrl3 = imagePreview3 || null;
       const uploadedMain = await uploadProductImage(imageFile, 'main', 'foto utama');
-      if (uploadedMain) finalImageUrl = uploadedMain;
+      if (uploadedMain) {
+        finalImageUrl = uploadedMain.publicUrl;
+        newlyUploadedPaths.push(uploadedMain.storagePath);
+      }
       const uploadedDetail = await uploadProductImage(imageFile2, 'detail', 'foto detail');
-      if (uploadedDetail) finalImageUrl2 = uploadedDetail;
+      if (uploadedDetail) {
+        finalImageUrl2 = uploadedDetail.publicUrl;
+        newlyUploadedPaths.push(uploadedDetail.storagePath);
+      }
       const uploadedMacro = await uploadProductImage(imageFile3, 'macro', 'foto makro');
-      if (uploadedMacro) finalImageUrl3 = uploadedMacro;
+      if (uploadedMacro) {
+        finalImageUrl3 = uploadedMacro.publicUrl;
+        newlyUploadedPaths.push(uploadedMacro.storagePath);
+      }
 
       const authHeaders = {
         'Content-Type': 'application/json',
@@ -349,9 +385,15 @@ export default function ProductsTab() {
           throw new Error(body?.message || body?.error || 'Gagal memperbarui produk.');
         }
 
-        if (imageFile && editingProduct.image_url) await deleteImageIfUnused(editingProduct.image_url, 'img');
-        if (imageFile2 && editingProduct.foto_2) await deleteImageIfUnused(editingProduct.foto_2, 'foto_2');
-        if (imageFile3 && editingProduct.foto_3) await deleteImageIfUnused(editingProduct.foto_3, 'foto_3');
+        if (editingProduct.image_url && editingProduct.image_url !== finalImageUrl) {
+          await deleteImageIfUnused(editingProduct.image_url);
+        }
+        if (editingProduct.foto_2 && editingProduct.foto_2 !== finalImageUrl2) {
+          await deleteImageIfUnused(editingProduct.foto_2);
+        }
+        if (editingProduct.foto_3 && editingProduct.foto_3 !== finalImageUrl3) {
+          await deleteImageIfUnused(editingProduct.foto_3);
+        }
         toast.add({ type: 'success', title: 'Produk berhasil diperbarui!' });
       } else {
         const res = await fetch(`${API_URL}/admin/products`, {
@@ -382,6 +424,12 @@ export default function ProductsTab() {
       resetForm();
       setRefreshKey((current) => current + 1);
     } catch (error: unknown) {
+      if (newlyUploadedPaths.length > 0) {
+        try {
+          await supabase.storage.from('foto-produk').remove(newlyUploadedPaths);
+        } catch {
+        }
+      }
       toast.add({ type: 'error', title: getErrorMessage(error) });
     } finally {
       setIsSubmitting(false);
@@ -408,9 +456,9 @@ export default function ProductsTab() {
       }
 
       const deletedImages = body?.deletedImages as { img?: string | null; foto_2?: string | null; foto_3?: string | null } | undefined;
-      if (deletedImages?.img) await deleteImageIfUnused(deletedImages.img, 'img');
-      if (deletedImages?.foto_2) await deleteImageIfUnused(deletedImages.foto_2, 'foto_2');
-      if (deletedImages?.foto_3) await deleteImageIfUnused(deletedImages.foto_3, 'foto_3');
+      if (deletedImages?.img) await deleteImageIfUnused(deletedImages.img);
+      if (deletedImages?.foto_2) await deleteImageIfUnused(deletedImages.foto_2);
+      if (deletedImages?.foto_3) await deleteImageIfUnused(deletedImages.foto_3);
       toast.close(loadingToast);
       toast.add({ type: 'success', title: 'Produk berhasil dihapus.' });
       setRefreshKey((current) => current + 1);
@@ -474,6 +522,20 @@ export default function ProductsTab() {
                   <td colSpan={4} className="px-6 py-12 text-center">
                     <Loader2 className="mx-auto mb-2 h-8 w-8 animate-spin text-amber-600" />
                     <p className="text-gray-500">Memuat data dari database...</p>
+                  </td>
+                </tr>
+              ) : loadError ? (
+                <tr>
+                  <td colSpan={4} className="px-6 py-12 text-center">
+                    <AlertCircle className="mx-auto mb-2 h-8 w-8 text-red-500" />
+                    <p className="mb-3 text-sm text-red-600">{loadError}</p>
+                    <button
+                      type="button"
+                      onClick={() => setRefreshKey((k) => k + 1)}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-gray-300 bg-white px-3 py-1.5 text-xs font-medium text-gray-700 hover:bg-gray-50"
+                    >
+                      <RefreshCw className="h-3.5 w-3.5" /> Coba Lagi
+                    </button>
                   </td>
                 </tr>
               ) : paginatedProducts.length > 0 ? (
@@ -589,7 +651,19 @@ export default function ProductsTab() {
                   </div>
                 </div>
                 <div>
-                  <label className="mb-2 block text-sm font-medium text-gray-700">Foto Detail (Toples Terbuka)</label>
+                  <div className="mb-2 flex items-center justify-between gap-2">
+                    <label className="block text-sm font-medium text-gray-700">Foto Detail (Toples Terbuka)</label>
+                    {imagePreview2 && (
+                      <button
+                        type="button"
+                        onClick={() => clearOptionalImage('detail')}
+                        disabled={isSubmitting}
+                        className="text-xs font-medium text-red-600 hover:text-red-700 disabled:opacity-50"
+                      >
+                        Hapus
+                      </button>
+                    )}
+                  </div>
                   <div onClick={() => fileInputRef2.current?.click()} className="flex cursor-pointer flex-col items-center justify-center rounded-xl border-2 border-dashed border-gray-300 p-6 text-center transition-colors hover:border-amber-500 hover:bg-amber-50">
                     {imagePreview2 ? (
                       <div className="relative h-28 w-full">
@@ -606,7 +680,19 @@ export default function ProductsTab() {
                   </div>
                 </div>
                 <div>
-                  <label className="mb-2 block text-sm font-medium text-gray-700">Foto Makro (Close-up)</label>
+                  <div className="mb-2 flex items-center justify-between gap-2">
+                    <label className="block text-sm font-medium text-gray-700">Foto Makro (Close-up)</label>
+                    {imagePreview3 && (
+                      <button
+                        type="button"
+                        onClick={() => clearOptionalImage('macro')}
+                        disabled={isSubmitting}
+                        className="text-xs font-medium text-red-600 hover:text-red-700 disabled:opacity-50"
+                      >
+                        Hapus
+                      </button>
+                    )}
+                  </div>
                   <div onClick={() => fileInputRef3.current?.click()} className="flex cursor-pointer flex-col items-center justify-center rounded-xl border-2 border-dashed border-gray-300 p-6 text-center transition-colors hover:border-amber-500 hover:bg-amber-50">
                     {imagePreview3 ? (
                       <div className="relative h-28 w-full">
