@@ -26,7 +26,7 @@ export const Footer = () => (
   >
     <div className="container mx-auto px-6">
       <div className="flex flex-col items-center gap-6 md:flex-row md:justify-between">
-        <div className="flex flex-col items-center gap-4 md:items-start">
+        <div className="flex min-w-0 flex-col items-center gap-4 md:items-start">
           <p className="text-center text-sm text-gray-600 md:text-left">
             &copy; {new Date().getFullYear()} DapoerDjawa. Hak cipta dilindungi.
           </p>
@@ -38,10 +38,10 @@ export const Footer = () => (
             ))}
           </nav>
         </div>
-        <div className="flex items-center gap-6">
+        <div className="flex shrink-0 items-center gap-6">
           {socialLinks.map(({ href, img, alt }) => (
-            <a key={alt} href={href} target="_blank" rel="noopener noreferrer" aria-label={alt} className="flex items-center justify-center p-2 rounded-full transition-transform hover:scale-105">
-              <Image src={img} alt={alt} width={32} height={32} className="h-8 w-8" />
+            <a key={alt} href={href} target="_blank" rel="noopener noreferrer" aria-label={alt} className="flex shrink-0 items-center justify-center p-2 rounded-full transition-transform hover:scale-105">
+              <Image src={img} alt={alt} width={32} height={32} className="h-8 w-8 shrink-0 object-contain" />
             </a>
           ))}
         </div>

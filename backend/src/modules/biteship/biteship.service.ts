@@ -1,28 +1,28 @@
-import { BadGatewayException, BadRequestException, ConflictException, ForbiddenException, Injectable, Logger, NotFoundException } from '@nestjs/common';
+import * as crypto from 'node:crypto';
+import {
+  BadGatewayException,
+  BadRequestException,
+  ConflictException,
+  ForbiddenException,
+  Injectable,
+  InternalServerErrorException,
+  Logger,
+  NotFoundException,
+} from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-
-import { SupabaseService } from '../../config/supabase.config';
-import { BiteshipTrackingResponse, BiteshipWebhookPayload, CurrentUserPayload, OrderRow, BITESHIP_TERMINAL_STATUSES } from '../../types';
-import { getCourierCompany, getCourierType } from './courier.config';
+import { PrismaService } from '../../prisma/prisma.service';
+import { EventsService } from '../../common/events/events.service';
+import { restorePromoUsage } from '../../common/utils/promo.util';
+import {
+  BITESHIP_TERMINAL_STATUSES,
+  BiteshipTrackingResponse,
+  BiteshipWebhookPayload,
+  CurrentUserPayload,
+} from '../../types';
 import { AuditService } from '../audit/audit.service';
-
-interface BiteshipResponse {
-  id?: string;
-  order_id?: string;
-  waybill_id?: string | null;
-  tracking_id?: string | null;
-  status?: string;
-  courier?: { waybill_id?: string | null; tracking_id?: string | null };
-}
-
-interface BiteshipErrorResponse {
-  message?: string;
-  error?: string;
-  errors?: Array<{ message?: string }>;
-}
+import { getCourierCompany, getCourierType } from './courier.config';
 
 const STATUS_MAP: Record<string, string> = {
-  delivered: 'delivered',
   confirmed: 'shipped',
   allocated: 'shipped',
   picking_up: 'shipped',
@@ -30,425 +30,532 @@ const STATUS_MAP: Record<string, string> = {
   dropping_off: 'shipped',
   on_hold: 'shipped',
   in_transit: 'shipped',
+  delivered: 'delivered',
   cancelled: 'cancelled',
   rejected: 'cancelled',
   return_in_transit: 'returned',
   returned: 'returned',
 };
 
-const BITESHIP_API_URL = 'https://api.biteship.com/v1/orders';
+const MOCK_STATUS_NOTES: Record<string, string> = {
+  confirmed: 'Pesanan pengiriman dibuat secara lokal (Mock Logistics)',
+  picking_up: 'Kurir sedang menuju lokasi toko DapoerDjawa Balikpapan untuk penjemputan',
+  picked: 'Paket telah dijemput kurir dan diproses di gerai asal Balikpapan',
+  in_transit: 'Paket dalam perjalanan menuju kota tujuan',
+  dropping_off: 'Kurir sedang mengantar paket ke alamat penerima',
+  delivered: 'Paket telah diterima oleh penerima',
+  returned: 'Paket dikembalikan ke pengirim',
+};
 
-function toNumber(value: number | string | null): number {
-  const parsed = Number(value);
-  return Number.isFinite(parsed) ? parsed : 0;
-}
-
-async function getBiteshipError(response: Response): Promise<string> {
-  try {
-    const data = (await response.json()) as BiteshipErrorResponse;
-    if (data?.message) return data.message;
-    if (data?.error) return data.error;
-    if (data?.errors?.length) return data.errors.map((e) => e.message).filter(Boolean).join(', ');
-    return JSON.stringify(data);
-  } catch {
-    return 'Biteship mengembalikan response yang tidak dapat dibaca';
-  }
-}
+const CLAIM_STALE_MS = 5 * 60 * 1000;
 
 @Injectable()
 export class BiteshipService {
   private readonly logger = new Logger(BiteshipService.name);
 
   constructor(
-    private supabaseService: SupabaseService,
-    private configService: ConfigService,
-    private auditService: AuditService,
+    private readonly prisma: PrismaService,
+    private readonly configService: ConfigService,
+    private readonly auditService: AuditService,
+    private readonly eventsService: EventsService,
   ) {}
 
-  /**
-   * Create a Biteship shipping order for a paid order and update tracking info in DB.
-   * @param orderId - Order UUID to create shipment for
-   * @returns Shipping confirmation with biteship_order_id and tracking_number
-   */
-  async createOrder(orderId: string, caller?: CurrentUserPayload) {
-    const supabaseAdmin = this.supabaseService.adminClient;
-    const biteshipApiKey = this.configService.getOrThrow<string>('BITESHIP_API_KEY');
-    const originAreaId = this.configService.getOrThrow<string>('BITESHIP_ORIGIN_AREA_ID');
+  private isMockMode(): boolean {
+    const provider = (this.configService.get<string>('SHIPPING_PROVIDER', 'mock') || 'mock')
+      .trim()
+      .toLowerCase();
+    return provider !== 'biteship';
+  }
 
-    const { data: order, error: orderError } = await supabaseAdmin
-      .from('orders')
-      .select(`
-        id, invoice_number, user_id, status, subtotal, discount,
-        shipping_cost, grand_total, shipping_courier, shipping_address,
-        customer_name, customer_phone, shipping_city, shipping_postal_code,
-        biteship_order_id, shipment_requested_at, total_weight,
-        total_length, total_width, total_height, shipping_area_id
-      `)
-      .eq('id', orderId)
-      .maybeSingle();
+  async createOrder(orderId: string, actor: CurrentUserPayload) {
+    const order = await this.prisma.order.findUnique({
+      where: { id: orderId },
+      include: { order_items: true },
+    });
 
-    if (orderError) throw new BadRequestException(`Database error: ${orderError.message}`);
-    if (!order) throw new NotFoundException('Pesanan tidak ditemukan');
-
-    const typedOrder = order as OrderRow;
-
-    if (typedOrder.status !== 'paid') {
-      throw new BadRequestException('Pengiriman hanya bisa dibuat untuk pesanan berstatus "paid"');
+    if (!order) {
+      throw new NotFoundException('Pesanan tidak ditemukan');
     }
 
-    if (typedOrder.biteship_order_id) {
-      throw new ConflictException({
-        error: 'Pickup sudah pernah dibuat',
-        orderId: typedOrder.id,
-        biteship_order_id: typedOrder.biteship_order_id,
-      });
+    if ((order.status || '').trim().toLowerCase() !== 'paid') {
+      throw new BadRequestException(
+        `Hanya pesanan berstatus 'paid' yang dapat diatur pengirimannya (status saat ini: '${order.status}').`,
+      );
     }
 
-    if (!typedOrder.shipping_courier) throw new BadRequestException('Kurir pengiriman belum tersedia');
-    if (!typedOrder.shipping_address) throw new BadRequestException('Alamat pengiriman belum tersedia');
-    if (!typedOrder.shipping_postal_code) throw new BadRequestException('Kode pos tujuan belum tersedia');
-    if (!typedOrder.customer_name) throw new BadRequestException('Nama customer belum tersedia');
-    if (!typedOrder.customer_phone) throw new BadRequestException('Nomor telepon customer belum tersedia');
+    if (order.biteship_order_id) {
+      throw new ConflictException('Pengiriman untuk pesanan ini sudah dibuat sebelumnya.');
+    }
 
-    const courierCompany = getCourierCompany(typedOrder.shipping_courier);
-    const courierType = getCourierType(typedOrder.shipping_courier);
+    if (!order.customer_name || !order.customer_phone || !order.shipping_address || !order.shipping_courier) {
+      throw new BadRequestException('Data alamat atau kurir pengiriman pesanan belum lengkap.');
+    }
 
+    const courierCompany = getCourierCompany(order.shipping_courier);
+    const courierType = getCourierType(order.shipping_courier);
     if (!courierCompany || !courierType) {
-      throw new BadRequestException({
-        error: 'Kode kurir tidak valid atau tidak dikenali API',
-        shipping_courier: typedOrder.shipping_courier,
-      });
+      throw new BadRequestException(`Kurir '${order.shipping_courier}' tidak dikenali.`);
     }
 
-    const { data: claimed, error: claimError } = await supabaseAdmin.rpc('claim_order_shipment', { p_order_id: orderId });
-    if (claimError) throw new BadRequestException(`RPC error: ${claimError.message}`);
-    if (!claimed) {
-      throw new ConflictException({ error: 'Pickup sedang diproses sistem lain', orderId: typedOrder.id });
+    // Atomic 2-phase shipment claim (no DB transaction held during external HTTP call)
+    const staleCutoff = new Date(Date.now() - CLAIM_STALE_MS);
+    const claim = await this.prisma.order.updateMany({
+      where: {
+        id: orderId,
+        status: 'paid',
+        biteship_order_id: null,
+        OR: [
+          { shipment_requested_at: null },
+          { shipment_requested_at: { lt: staleCutoff } },
+        ],
+      },
+      data: { shipment_requested_at: new Date() },
+    });
+
+    if (claim.count === 0) {
+      throw new ConflictException('Permintaan pengiriman untuk pesanan ini sedang diproses.');
     }
 
-    const grandTotal = toNumber(typedOrder.grand_total);
-    const shippingCost = toNumber(typedOrder.shipping_cost);
-    const orderValue = Math.max(0, grandTotal - shippingCost);
-    const destinationPostalCode = Number(typedOrder.shipping_postal_code);
-
-    if (!Number.isInteger(destinationPostalCode) || destinationPostalCode <= 0) {
-      await supabaseAdmin.from('orders').update({ shipment_requested_at: null }).eq('id', orderId).is('biteship_order_id', null);
-      throw new BadRequestException('Kode pos tujuan tidak valid');
-    }
-
-    const payload = {
-      shipper_contact_name: 'DapoerDjawa',
-      shipper_contact_phone: this.configService.get('BITESHIP_ORIGIN_PHONE', '08123456789'),
-      shipper_contact_email: this.configService.get('BITESHIP_ORIGIN_EMAIL', 'admin@dapoerdjawa.com'),
-      shipper_organization: 'DapoerDjawa',
-      origin_contact_name: 'DapoerDjawa',
-      origin_contact_phone: this.configService.get('BITESHIP_ORIGIN_PHONE', '08123456789'),
-      origin_address: this.configService.get('BITESHIP_ORIGIN_ADDRESS', 'DapoerDjawa'),
-      origin_note: 'Pickup DapoerDjawa',
-      origin_area_id: originAreaId,
-      destination_contact_name: typedOrder.customer_name,
-      destination_contact_phone: typedOrder.customer_phone,
-      destination_address: typedOrder.shipping_address,
-      destination_postal_code: destinationPostalCode,
-      destination_area_id: typedOrder.shipping_area_id || undefined,
-      destination_note: typedOrder.shipping_city || undefined,
-      courier_company: courierCompany,
-      courier_type: courierType,
-      delivery_type: 'now',
-      reference_id: typedOrder.id,
-      order_note: typedOrder.invoice_number ? `Order ${typedOrder.invoice_number}` : 'Order DapoerDjawa',
-      items: [
-        {
-          name: typedOrder.invoice_number ? `Pesanan ${typedOrder.invoice_number}` : 'Pesanan DapoerDjawa',
-          description: 'Pesanan kue kering DapoerDjawa',
-          category: 'food_and_drink',
-          value: orderValue,
-          quantity: 1,
-          weight: typedOrder.total_weight || 300,
-          length: typedOrder.total_length || 10,
-          width: typedOrder.total_width || 10,
-          height: typedOrder.total_height || 5,
-        },
-      ],
+    const releaseClaim = async () => {
+      await this.prisma.order
+        .updateMany({
+          where: { id: orderId, biteship_order_id: null },
+          data: { shipment_requested_at: null },
+        })
+        .catch(() => undefined);
     };
 
-    const cleanPayload = Object.fromEntries(Object.entries(payload).filter(([, value]) => value != null));
+    let biteshipOrderId: string;
+    let trackingNumber: string;
 
-    let biteshipResponse: Response;
+    if (this.isMockMode()) {
+      const dateStr = new Date().toISOString().slice(0, 10).replace(/-/g, '');
+      const rand = crypto.randomBytes(3).toString('hex').toUpperCase();
+      biteshipOrderId = `MOCK-BS-${crypto.randomBytes(4).toString('hex').toUpperCase()}`;
+      trackingNumber = `${courierCompany.toUpperCase()}${dateStr}${rand}`;
+    } else {
+      const apiKey = this.configService.getOrThrow<string>('BITESHIP_API_KEY');
+      const originAreaId = this.configService.getOrThrow<string>('BITESHIP_ORIGIN_AREA_ID');
+      const originAddress = this.configService.get<string>(
+        'BITESHIP_ORIGIN_ADDRESS',
+        'Perum BDS 2, Balikpapan',
+      );
+      const originPhone = this.configService.get<string>('BITESHIP_ORIGIN_PHONE', '0895383270632');
+      const originEmail = this.configService.get<string>(
+        'BITESHIP_ORIGIN_EMAIL',
+        'ownerdapoerdjawa@gmail.com',
+      );
+
+      const itemValue = Math.max(
+        0,
+        Math.round(Number(order.grand_total || 0) - Number(order.shipping_cost || 0)),
+      );
+
+      const payload = {
+        origin_contact_name: 'DapoerDjawa',
+        origin_contact_phone: originPhone,
+        origin_contact_email: originEmail,
+        origin_address: originAddress,
+        origin_area_id: originAreaId,
+        destination_contact_name: order.customer_name,
+        destination_contact_phone: order.customer_phone,
+        destination_address: order.shipping_address,
+        destination_postal_code: Number(order.shipping_postal_code) || undefined,
+        destination_area_id: order.shipping_area_id || undefined,
+        courier_company: courierCompany,
+        courier_type: courierType,
+        delivery_type: 'now',
+        order_note: order.customer_note || '',
+        items: [
+          {
+            name: `Paket Kue Kering (${order.invoice_number})`,
+            description: 'Kue Kering Homemade DapoerDjawa',
+            category: 'food_and_drink',
+            value: itemValue,
+            weight: order.total_weight || 500,
+            length: order.total_length || 20,
+            width: order.total_width || 20,
+            height: order.total_height || 15,
+            quantity: 1,
+          },
+        ],
+      };
+
+      try {
+        const res = await fetch('https://api.biteship.com/v1/orders', {
+          method: 'POST',
+          headers: {
+            Authorization: apiKey,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify(payload),
+          signal: AbortSignal.timeout(20000),
+        });
+        const result = (await res.json()) as {
+          id?: string;
+          courier?: { waybill_id?: string };
+          error?: string;
+        };
+
+        if (!res.ok || !result.id) {
+          await releaseClaim();
+          throw new BadGatewayException(result.error || 'Gagal membuat pengiriman di Biteship');
+        }
+
+        biteshipOrderId = result.id;
+        trackingNumber = result.courier?.waybill_id || '';
+      } catch (err) {
+        await releaseClaim();
+        if (err instanceof BadGatewayException) throw err;
+        this.logger.error('Biteship createOrder network error:', err);
+        throw new BadGatewayException('Tidak dapat menghubungi layanan Biteship');
+      }
+    }
+
     try {
-      biteshipResponse = await fetch(BITESHIP_API_URL, {
-        method: 'POST',
-        headers: {
-          Authorization: biteshipApiKey,
-          'Content-Type': 'application/json',
-          Accept: 'application/json',
-        },
-        body: JSON.stringify(cleanPayload),
-        signal: AbortSignal.timeout(20000),
+      await this.prisma.$transaction(async (tx) => {
+        const updated = await tx.order.updateMany({
+          where: { id: orderId, status: 'paid' },
+          data: {
+            biteship_order_id: biteshipOrderId,
+            tracking_number: trackingNumber || null,
+            shipment_requested_at: new Date(),
+            status: 'shipped',
+          },
+        });
+        if (updated.count === 0) {
+          throw new ConflictException('Status pesanan berubah sebelum pengiriman tersimpan.');
+        }
+
+        if (this.isMockMode()) {
+          await tx.shipmentEvent.create({
+            data: {
+              order_id: orderId,
+              tracking_number: trackingNumber,
+              status: 'confirmed',
+              note: `${MOCK_STATUS_NOTES.confirmed} (${order.shipping_courier})`,
+            },
+          });
+        }
       });
     } catch (err) {
-      await supabaseAdmin.from('orders').update({ shipment_requested_at: null }).eq('id', orderId).is('biteship_order_id', null);
-      if (err instanceof DOMException && (err.name === 'AbortError' || err.name === 'TimeoutError')) {
-        throw new BadGatewayException('Layanan pengiriman tidak merespons, coba lagi nanti');
-      }
-      throw new BadGatewayException('Gagal menghubungi layanan pengiriman');
+      await releaseClaim();
+      this.logger.error(`Failed saving shipment ${biteshipOrderId} for order ${orderId}:`, err);
+      if (err instanceof ConflictException) throw err;
+      throw new InternalServerErrorException('Gagal menyimpan data pengiriman');
     }
 
-    if (!biteshipResponse.ok) {
-      const errorMessage = await getBiteshipError(biteshipResponse);
-      await supabaseAdmin.from('orders').update({ shipment_requested_at: null }).eq('id', orderId).is('biteship_order_id', null);
-      throw new BadGatewayException({
-        error: 'Gagal membuat pengiriman di Biteship',
-        details: errorMessage,
-        biteship_status: biteshipResponse.status,
-      });
-    }
+    this.eventsService.emitOrderUpdate(orderId, order.user_id, 'shipped');
 
-    const biteship = (await biteshipResponse.json().catch(() => null)) as BiteshipResponse | null;
-    const biteshipOrderId = biteship?.id || biteship?.order_id;
-    const trackingNumber = biteship?.courier?.waybill_id || biteship?.waybill_id || biteship?.tracking_id || null;
-
-    if (!biteship || !biteshipOrderId) {
-      await supabaseAdmin.from('orders').update({ shipment_requested_at: null }).eq('id', orderId).is('biteship_order_id', null);
-      throw new BadGatewayException('Shipment berhasil namun ID tidak ditemukan');
-    }
-
-    const { data: savedOrder, error: saveError } = await supabaseAdmin
-      .from('orders')
-      .update({
+    await this.auditService.log({
+      userId: actor.id,
+      userEmail: actor.email,
+      userRole: actor.role,
+      action: 'create_shipment',
+      entityType: 'order',
+      entityId: orderId,
+      details: {
+        invoice_number: order.invoice_number,
         biteship_order_id: biteshipOrderId,
         tracking_number: trackingNumber,
-        shipment_requested_at: new Date().toISOString(),
-        status: 'shipped',
-      })
-      .eq('id', orderId)
-      .is('biteship_order_id', null)
-      .select('id, biteship_order_id, tracking_number, shipment_requested_at, status')
-      .maybeSingle();
-
-    if (saveError) {
-      this.logger.error(`Gagal update DB setelah shipment: ${saveError.message}`);
-      throw new BadGatewayException('Gagal update status pesanan');
-    }
-    if (!savedOrder) throw new ConflictException('Pesanan sedang diproses');
-
-    // Audit log for shipment creation
-    if (caller) {
-      await this.auditService.log({
-        user_id: caller.id,
-        user_email: caller.email,
-        user_role: caller.role,
-        action: 'update_order_status',
-        entity_type: 'order',
-        entity_id: orderId,
-        details: { from: 'paid', to: 'shipped', biteship_order_id: biteshipOrderId, tracking_number: trackingNumber },
-      });
-    }
+        courier: order.shipping_courier,
+        mode: this.isMockMode() ? 'mock' : 'biteship',
+      },
+    });
 
     return {
       success: true,
-      message: 'Pengiriman Biteship berhasil dibuat',
-      orderId,
       biteship_order_id: biteshipOrderId,
       tracking_number: trackingNumber,
-      waybill_id: trackingNumber,
-      status: biteship.status || 'confirmed',
+      status: 'shipped',
     };
   }
 
-  async trackPackage(resi: string, courier?: string, userId?: string) {
-    const trimmedResi = typeof resi === 'string' ? resi.trim() : '';
-    if (
-      !trimmedResi ||
-      trimmedResi.length > 100 ||
-      /[\s/\\?#\x00-\x1f\x7f]/.test(trimmedResi) ||
-      trimmedResi.includes('..')
-    ) {
-      throw new BadRequestException('Nomor resi tidak valid');
+  async trackPackage(
+    resi: string,
+    courier: string | undefined,
+    actor: CurrentUserPayload,
+  ): Promise<BiteshipTrackingResponse> {
+    const cleanResi = (resi || '').trim();
+    if (!cleanResi || !/^[a-zA-Z0-9._-]+$/.test(cleanResi)) {
+      throw new BadRequestException('Format nomor resi tidak valid');
     }
 
-    const biteshipApiKey = this.configService.getOrThrow<string>('BITESHIP_API_KEY');
-    const safeResi = encodeURIComponent(trimmedResi);
+    const isAdminOrOwner = actor.role === 'admin' || actor.role === 'owner';
+    const order = await this.prisma.order.findFirst({
+      where: isAdminOrOwner
+        ? { tracking_number: cleanResi }
+        : { tracking_number: cleanResi, user_id: actor.id },
+      select: { id: true, user_id: true, shipping_courier: true },
+    });
 
-    if (userId) {
-      const { data: ownerCheck } = await this.supabaseService.adminClient
-        .from('orders')
-        .select('id')
-        .eq('tracking_number', trimmedResi)
-        .eq('user_id', userId)
-        .maybeSingle();
-      if (!ownerCheck) {
-        const { data: adminCheck } = await this.supabaseService.adminClient
-          .from('users')
-          .select('role')
-          .eq('id_user', userId)
-          .maybeSingle();
-        const role = typeof adminCheck?.role === 'string' ? adminCheck.role.trim().toLowerCase() : '';
-        if (!['admin', 'owner'].includes(role)) {
-          throw new ForbiddenException('Anda tidak memiliki akses untuk melacak resi ini');
+    if (!isAdminOrOwner && (!order || order.user_id !== actor.id)) {
+      throw new ForbiddenException('Anda tidak memiliki izin untuk melacak resi ini');
+    }
+
+    if (this.isMockMode()) {
+      const events = await this.prisma.shipmentEvent.findMany({
+        where: order ? { order_id: order.id } : { tracking_number: cleanResi },
+        orderBy: { updated_at: 'desc' },
+      });
+      return {
+        success: true,
+        history: events.map((e) => ({
+          status: e.status,
+          note: e.note,
+          updated_at: e.updated_at.toISOString(),
+        })),
+      };
+    }
+
+    const apiKey = this.configService.getOrThrow<string>('BITESHIP_API_KEY');
+    const resolvedCourier = getCourierCompany(order?.shipping_courier || courier || '') || 'jne';
+    const url = `https://api.biteship.com/v1/trackings/${encodeURIComponent(cleanResi)}/couriers/${encodeURIComponent(resolvedCourier)}`;
+
+    try {
+      const res = await fetch(url, {
+        headers: { Authorization: apiKey },
+        signal: AbortSignal.timeout(15000),
+      });
+      const data = (await res.json()) as BiteshipTrackingResponse;
+      if (!res.ok) {
+        return { success: false, error: data.error || 'Gagal melacak paket dari Biteship' };
+      }
+      return { success: true, history: data.history || [] };
+    } catch (err) {
+      this.logger.error('Biteship trackPackage error:', err);
+      return { success: false, error: 'Layanan pelacakan Biteship sedang tidak tersedia' };
+    }
+  }
+
+  async advanceMockShipment(
+    orderId: string,
+    targetStatus: 'picking_up' | 'picked' | 'in_transit' | 'dropping_off' | 'delivered' | 'returned',
+    note: string | undefined,
+    actor: CurrentUserPayload,
+  ) {
+    if (!this.isMockMode()) {
+      throw new ForbiddenException('Endpoint simulasi pengiriman hanya tersedia saat SHIPPING_PROVIDER=mock');
+    }
+
+    const order = await this.prisma.order.findUnique({
+      where: { id: orderId },
+      include: { order_items: true },
+    });
+    if (!order || !order.biteship_order_id || !order.tracking_number) {
+      throw new BadRequestException('Pesanan belum memiliki data pengiriman mock.');
+    }
+
+    const currentStatus = (order.status || '').trim().toLowerCase();
+    if (currentStatus !== 'shipped') {
+      throw new BadRequestException(
+        `Simulasi pengiriman hanya dapat dijalankan pada pesanan berstatus 'shipped' (status saat ini: '${currentStatus}').`,
+      );
+    }
+
+    const mappedStatus = STATUS_MAP[targetStatus];
+    if (!mappedStatus) {
+      throw new BadRequestException(`Status pengiriman '${targetStatus}' tidak valid.`);
+    }
+
+    const eventNote = note?.trim() || MOCK_STATUS_NOTES[targetStatus] || `Status diperbarui: ${targetStatus}`;
+    const shouldRestore = mappedStatus === 'returned';
+
+    await this.prisma.$transaction(async (tx) => {
+      const updated = await tx.order.updateMany({
+        where: { id: order.id, status: 'shipped' },
+        data: {
+          status: mappedStatus,
+          tracking_number: order.tracking_number,
+        },
+      });
+      if (updated.count === 0) {
+        throw new ConflictException('Status pesanan berubah secara bersamaan, silakan muat ulang.');
+      }
+
+      await tx.shipmentEvent.create({
+        data: {
+          order_id: order.id,
+          tracking_number: order.tracking_number!,
+          status: targetStatus,
+          note: eventNote,
+        },
+      });
+
+      if (shouldRestore) {
+        for (const item of order.order_items ?? []) {
+          if (!item.variant_id) continue;
+          await tx.produkVarian.updateMany({
+            where: { id: item.variant_id },
+            data: { stok: { increment: item.qty } },
+          });
+        }
+        if (order.promo_code) {
+          await restorePromoUsage(tx, order.promo_code, this.logger);
         }
       }
-    }
+    });
 
-    const resolvedCourier = getCourierCompany(typeof courier === 'string' && courier.trim() ? courier : 'jne');
-    const safeCourier = encodeURIComponent(resolvedCourier.replace(/[^a-z0-9_]/g, '') || 'jne');
+    this.eventsService.emitOrderUpdate(order.id, order.user_id, mappedStatus);
 
-    let res: Response;
-    try {
-      res = await fetch(
-        `https://api.biteship.com/v1/trackings/${safeResi}/couriers/${safeCourier}`,
-        { method: 'GET', headers: { Authorization: biteshipApiKey }, signal: AbortSignal.timeout(15000) },
-      );
-    } catch (err) {
-      if (err instanceof DOMException && (err.name === 'AbortError' || err.name === 'TimeoutError')) {
-        throw new BadGatewayException('Layanan pengiriman tidak merespons, coba lagi nanti');
-      }
-      throw new BadGatewayException('Gagal menghubungi layanan pengiriman');
-    }
-
-    const data = (await res.json().catch(() => null)) as BiteshipTrackingResponse | null;
-    if (!data) {
-      this.logger.error(`Biteship Tracking returned non-JSON response (HTTP ${res.status}) for resi ${trimmedResi}`);
-      throw new BadGatewayException('Layanan pengiriman mengembalikan respons tidak valid');
-    }
-    if (!res.ok || !data.success) {
-      if (res.status >= 500) {
-        throw new BadGatewayException('Layanan pengiriman sedang bermasalah, coba lagi nanti');
-      }
-      throw new NotFoundException(data.error || 'Data pelacakan tidak ditemukan');
-    }
-
-    const rawHistory = Array.isArray(data.history) ? data.history : [];
-    const history = rawHistory.map(
-      ({ note, status, updated_at }: { note: string; status: string; updated_at: string }) => ({
-        note, status, updated_at,
-      }),
-    );
-
-    return { success: true, history };
-  }
-
-  async verifyWebhookViaApi(payload: BiteshipWebhookPayload): Promise<BiteshipWebhookPayload> {
-    const biteshipOrderId = String(payload.order_id || '').trim();
-    if (
-      !biteshipOrderId ||
-      biteshipOrderId.length > 100 ||
-      /[\s/\\?#\x00-\x1f\x7f]/.test(biteshipOrderId) ||
-      biteshipOrderId.includes('..')
-    ) {
-      throw new ForbiddenException('Webhook signature tidak valid');
-    }
-
-    const biteshipApiKey = this.configService.get<string>('BITESHIP_API_KEY');
-    if (!biteshipApiKey) {
-      throw new ForbiddenException('Webhook signature tidak valid');
-    }
-
-    // Verify order exists locally BEFORE calling external Biteship API (prevents unthrottled API oracle)
-    const { data: localOrder, error: localOrderError } = await this.supabaseService.adminClient
-      .from('orders')
-      .select('id')
-      .eq('biteship_order_id', biteshipOrderId)
-      .maybeSingle();
-
-    if (localOrderError || !localOrder) {
-      throw new ForbiddenException('Webhook Biteship tidak valid');
-    }
-
-    let res: Response;
-    try {
-      res = await fetch(`${BITESHIP_API_URL}/${encodeURIComponent(biteshipOrderId)}`, {
-        method: 'GET',
-        headers: {
-          Authorization: biteshipApiKey,
-          Accept: 'application/json',
-        },
-        signal: AbortSignal.timeout(10000),
-      });
-    } catch (err) {
-      this.logger.warn(`Biteship API webhook verification failed for ${biteshipOrderId}: ${err instanceof Error ? err.message : String(err)}`);
-      throw new ForbiddenException('Webhook Biteship gagal diverifikasi');
-    }
-
-    if (!res.ok) {
-      this.logger.warn(`Biteship API returned ${res.status} when verifying order ${biteshipOrderId}`);
-      throw new ForbiddenException('Webhook Biteship tidak valid');
-    }
-
-    const data = (await res.json().catch(() => null)) as {
-      success?: boolean;
-      status?: string;
-      courier?: { waybill_id?: string | null; tracking_id?: string | null };
-    } | null;
-
-    if (!data || data.success === false) {
-      throw new ForbiddenException('Order Biteship tidak terverifikasi');
-    }
-
-    // Always prefer Biteship API's authoritative waybill_id over attacker-controlled webhook body
-    const authoritativeWaybill = data.courier?.waybill_id || data.courier?.tracking_id || undefined;
+    await this.auditService.log({
+      userId: actor.id,
+      userEmail: actor.email,
+      userRole: actor.role,
+      action: 'update_order_status',
+      entityType: 'order',
+      entityId: order.id,
+      details: {
+        invoice_number: order.invoice_number,
+        mock_biteship_status: targetStatus,
+        mapped_status: mappedStatus,
+      },
+    });
 
     return {
-      ...payload,
-      order_id: biteshipOrderId,
-      status: data.status,
-      courier_waybill_id: authoritativeWaybill,
-      waybill_id: undefined,
-      courier: authoritativeWaybill ? { waybill_id: authoritativeWaybill } : undefined,
+      success: true,
+      order_id: order.id,
+      status: mappedStatus,
+      tracking_status: targetStatus,
+      note: eventNote,
     };
+  }
+
+  async verifyWebhookViaApi(biteshipOrderId: string): Promise<{ status: string; waybill_id?: string }> {
+    if (this.isMockMode()) {
+      throw new ForbiddenException('BITESHIP_WEBHOOK_SECRET wajib diisi pada mode lokal');
+    }
+
+    if (typeof biteshipOrderId !== 'string' || !biteshipOrderId.trim()) {
+      throw new BadRequestException('order_id tidak valid');
+    }
+
+    const localOrder = await this.prisma.order.findFirst({
+      where: { biteship_order_id: biteshipOrderId },
+      select: { id: true },
+    });
+    if (!localOrder) {
+      throw new ForbiddenException('Biteship order tidak dikenal');
+    }
+
+    const apiKey = this.configService.getOrThrow<string>('BITESHIP_API_KEY');
+    const res = await fetch(
+      `https://api.biteship.com/v1/orders/${encodeURIComponent(biteshipOrderId)}`,
+      {
+        headers: { Authorization: apiKey },
+        signal: AbortSignal.timeout(10000),
+      },
+    );
+    const data = (await res.json()) as { status?: string; courier?: { waybill_id?: string } };
+    if (!res.ok || !data.status) {
+      throw new ForbiddenException('Verifikasi webhook Biteship via API gagal');
+    }
+    return { status: data.status, waybill_id: data.courier?.waybill_id };
   }
 
   async handleWebhook(payload: BiteshipWebhookPayload) {
-    if (!payload || !Object.keys(payload).length) {
-      return { success: true, message: 'Webhook endpoint is active' };
-    }
-    if (typeof payload !== 'object') throw new BadRequestException('Invalid payload');
-
-    const biteshipOrderId = payload.order_id || '';
-    const biteshipStatus = String(payload.status || '').toLowerCase().trim();
-    const waybillId = payload.courier_waybill_id || payload.waybill_id || payload.courier?.waybill_id || null;
-
-    if (!biteshipOrderId || !biteshipStatus) {
-      return { success: true, message: 'Webhook missing required fields, but acknowledged.' };
+    if (!payload || typeof payload !== 'object') {
+      return { success: true, message: 'Webhook ping diterima' };
     }
 
-    const supabaseAdmin = this.supabaseService.adminClient;
+    const biteshipOrderId = typeof payload.order_id === 'string' ? payload.order_id.trim() : '';
+    const rawStatus = typeof payload.status === 'string' ? payload.status.trim().toLowerCase() : '';
+    const rawWaybill =
+      payload.waybill_id ?? payload.courier_waybill_id ?? payload.courier?.waybill_id ?? null;
+    const waybillId = typeof rawWaybill === 'string' && rawWaybill.trim() ? rawWaybill.trim() : null;
 
-    const { data: order } = await supabaseAdmin
-      .from('orders')
-      .select('id')
-      .eq('biteship_order_id', biteshipOrderId)
-      .maybeSingle();
-
-    if (!order) return { success: true, message: 'Order not found in DB' };
-
-    const newOrderStatus = STATUS_MAP[biteshipStatus];
-    if (!newOrderStatus) {
-      return { success: true, message: 'Status unmapped', biteship_status: biteshipStatus };
+    if (!biteshipOrderId || !rawStatus) {
+      return { success: true, message: 'Webhook ping diterima' };
     }
 
-    const updateData: { status: string; tracking_number?: string } = { status: newOrderStatus };
-    if (waybillId) updateData.tracking_number = waybillId;
-
-    const { data: updatedRows, error: updateError } = await supabaseAdmin
-      .from('orders')
-      .update(updateData)
-      .eq('id', order.id)
-      .not('status', 'in', `(${BITESHIP_TERMINAL_STATUSES.join(',')})`)
-      .select('id');
-
-    if (updateError) throw updateError;
-
-    if (!updatedRows?.length) {
-      return { success: true, message: 'Order sudah dalam status terminal', order_id: order.id };
+    const mappedStatus = STATUS_MAP[rawStatus];
+    if (!mappedStatus) {
+      return { success: true, message: `Status '${rawStatus}' diabaikan` };
     }
+
+    const order = await this.prisma.order.findFirst({
+      where: { biteship_order_id: biteshipOrderId },
+      include: { order_items: true },
+    });
+
+    if (!order) {
+      return { success: true, message: 'Order tidak ditemukan di database' };
+    }
+
+    const currentStatus = (order.status || '').trim().toLowerCase();
+    if ((BITESHIP_TERMINAL_STATUSES as readonly string[]).includes(currentStatus)) {
+      return { success: true, message: `Order sudah pada status terminal (${currentStatus})`, status: currentStatus };
+    }
+
+    if (currentStatus === 'cancel_requested' && mappedStatus === 'shipped') {
+      return {
+        success: true,
+        message: `Abaikan transisi ${currentStatus} -> ${mappedStatus}`,
+        order_id: order.id,
+        status: currentStatus,
+      };
+    }
+
+    const shouldRestore =
+      (mappedStatus === 'cancelled' || mappedStatus === 'returned') &&
+      currentStatus !== mappedStatus;
+
+    const excludedStatuses: string[] = [...BITESHIP_TERMINAL_STATUSES];
+    if (mappedStatus === 'shipped') {
+      excludedStatuses.push('cancel_requested');
+    }
+
+    const updatedCount = await this.prisma.$transaction(async (tx) => {
+      const res = await tx.order.updateMany({
+        where: {
+          id: order.id,
+          status: { notIn: excludedStatuses },
+        },
+        data: {
+          status: mappedStatus,
+          ...(waybillId ? { tracking_number: waybillId } : {}),
+        },
+      });
+
+      if (res.count > 0 && shouldRestore) {
+        for (const item of order.order_items) {
+          if (!item.variant_id) continue;
+          await tx.produkVarian.updateMany({
+            where: { id: item.variant_id },
+            data: { stok: { increment: item.qty } },
+          });
+        }
+        if (order.promo_code) {
+          await restorePromoUsage(tx, order.promo_code, this.logger);
+        }
+      }
+
+      return res.count;
+    });
+
+    if (updatedCount === 0) {
+      const latest = await this.prisma.order.findUnique({
+        where: { id: order.id },
+        select: { status: true },
+      });
+      const actualStatus = (latest?.status || currentStatus).trim().toLowerCase();
+      this.logger.warn(
+        `Webhook Biteship race pada order ${order.id}: expected non-terminal, actual '${actualStatus}'`,
+      );
+      return {
+        success: true,
+        message: `Status pesanan berubah secara bersamaan (${actualStatus})`,
+        order_id: order.id,
+        status: actualStatus,
+      };
+    }
+
+    this.eventsService.emitOrderUpdate(order.id, order.user_id, mappedStatus);
 
     return {
       success: true,
-      message: 'Webhook processed',
       order_id: order.id,
-      status: newOrderStatus,
-      tracking_number: waybillId,
+      status: mappedStatus,
     };
   }
 }

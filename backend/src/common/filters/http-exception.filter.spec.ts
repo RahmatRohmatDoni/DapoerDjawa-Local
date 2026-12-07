@@ -1,4 +1,5 @@
 import { HttpException, HttpStatus, Logger } from '@nestjs/common';
+import { Prisma } from '@prisma/client';
 
 import { HttpExceptionFilter } from './http-exception.filter';
 
@@ -102,11 +103,11 @@ describe('HttpExceptionFilter', () => {
     loggerSpy.mockRestore();
   });
 
-  it('logs plain PostgREST error objects while returning generic 500', () => {
+  it('logs plain non-Error database error objects while returning generic 500', () => {
     const loggerSpy = jest.spyOn(Logger.prototype, 'error').mockImplementation();
-    const postgrestErr = { message: 'relation not found', code: '42P01', details: 'missing table' };
+    const dbErr = { message: 'relation not found', code: '42P01', details: 'missing table' };
 
-    filter.catch(postgrestErr, host);
+    filter.catch(dbErr, host);
 
     expect(mockStatus).toHaveBeenCalledWith(500);
     expect(mockJson).toHaveBeenCalledWith({ error: 'Terjadi kesalahan pada server' });
@@ -122,5 +123,69 @@ describe('HttpExceptionFilter', () => {
 
     expect(mockStatus).toHaveBeenCalledWith(403);
     expect(mockJson).toHaveBeenCalledWith({ error: 'Custom msg' });
+  });
+
+  it('returns early without writing response when response.headersSent is true', () => {
+    const sentHost = {
+      switchToHttp: () => ({
+        getResponse: () => ({ headersSent: true, status: mockStatus }),
+        getRequest: () => ({ method: 'GET', url: '/events/orders' }),
+      }),
+    } as any;
+
+    filter.catch(new Error('late error'), sentHost);
+
+    expect(mockStatus).not.toHaveBeenCalled();
+    expect(mockJson).not.toHaveBeenCalled();
+  });
+
+  it('maps PrismaClientInitializationError to 503 Service Unavailable', () => {
+    const err = new Prisma.PrismaClientInitializationError('DB unreachable', '6.19.0', 'P1001');
+
+    filter.catch(err, host);
+
+    expect(mockStatus).toHaveBeenCalledWith(503);
+    expect(mockJson).toHaveBeenCalledWith({
+      error: 'Database lokal tidak dapat dijangkau. Pastikan PostgreSQL aktif.',
+    });
+  });
+
+  it('maps PrismaClientValidationError to 400 Bad Request', () => {
+    const err = new Prisma.PrismaClientValidationError('Invalid field', { clientVersion: '6.19.0' });
+
+    filter.catch(err, host);
+
+    expect(mockStatus).toHaveBeenCalledWith(400);
+    expect(mockJson).toHaveBeenCalledWith({ error: 'Format atau parameter data tidak valid' });
+  });
+
+  it('maps PrismaClientKnownRequestError codes P2000, P2002, P2003, and P2025 accurately', () => {
+    const p2000 = new Prisma.PrismaClientKnownRequestError('Too long', {
+      code: 'P2000',
+      clientVersion: '6.19.0',
+    });
+    filter.catch(p2000, host);
+    expect(mockStatus).toHaveBeenLastCalledWith(400);
+
+    const p2002 = new Prisma.PrismaClientKnownRequestError('Unique', {
+      code: 'P2002',
+      clientVersion: '6.19.0',
+    });
+    filter.catch(p2002, host);
+    expect(mockStatus).toHaveBeenLastCalledWith(409);
+
+    const p2003 = new Prisma.PrismaClientKnownRequestError('FK', {
+      code: 'P2003',
+      clientVersion: '6.19.0',
+    });
+    filter.catch(p2003, host);
+    expect(mockStatus).toHaveBeenLastCalledWith(400);
+
+    const p2025 = new Prisma.PrismaClientKnownRequestError('Not found', {
+      code: 'P2025',
+      clientVersion: '6.19.0',
+    });
+    filter.catch(p2025, host);
+    expect(mockStatus).toHaveBeenLastCalledWith(404);
   });
 });

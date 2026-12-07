@@ -1,25 +1,68 @@
 import { Logger } from '@nestjs/common';
-import { SupabaseClient } from '@supabase/supabase-js';
+import { Prisma } from '@prisma/client';
+import { PrismaService } from '../../prisma/prisma.service';
 
-const logger = new Logger('PromoUtil');
+export type PrismaClientLike = PrismaService | Prisma.TransactionClient;
+
+const SAVEPOINT_NAME = 'sp_restore_promo';
 
 /**
- * Decrement promo usage count (restore one use).
- * Swallows errors to avoid breaking the caller's main flow.
+ * Best-effort decrement of promo_codes.used_count when an order using a promo
+ * is cancelled, expired, or rolled back. When running inside an interactive
+ * Prisma transaction (TransactionClient), wraps the update in a PostgreSQL
+ * SAVEPOINT so any DB error is rolled back to the savepoint without poisoning
+ * the outer transaction (SQLSTATE 25P02).
  */
 export async function restorePromoUsage(
-  supabase: SupabaseClient,
-  promoCode: string,
+  prisma: PrismaClientLike,
+  promoCode: string | null | undefined,
+  logger: Logger,
 ): Promise<void> {
-  const normalizedCode = (promoCode || '').trim().toUpperCase();
-  if (!normalizedCode) return;
+  if (!promoCode) return;
+  const code = promoCode.trim().toUpperCase();
+  if (!code) return;
 
+  const isTransactionClient =
+    typeof (prisma as { $transaction?: unknown }).$transaction !== 'function';
+  const rawExecutor = (
+    prisma as { $executeRawUnsafe?: (query: string) => Promise<unknown> }
+  ).$executeRawUnsafe;
+  const useSavepoint = isTransactionClient && typeof rawExecutor === 'function';
+
+  let savepointCreated = false;
   try {
-    const { error } = await supabase.rpc('decrement_promo_usage', { p_promo_code: normalizedCode });
-    if (error) {
-      logger.error(`Failed to restore promo usage for ${normalizedCode}: ${error.message}`);
+    if (useSavepoint) {
+      await rawExecutor.call(prisma, `SAVEPOINT ${SAVEPOINT_NAME}`);
+      savepointCreated = true;
+    }
+
+    await prisma.promoCode.updateMany({
+      where: {
+        code,
+        used_count: { gt: 0 },
+      },
+      data: {
+        used_count: { decrement: 1 },
+      },
+    });
+
+    if (savepointCreated && rawExecutor) {
+      await rawExecutor.call(prisma, `RELEASE SAVEPOINT ${SAVEPOINT_NAME}`);
+      savepointCreated = false;
     }
   } catch (err) {
-    logger.error(`Failed to restore promo usage for ${normalizedCode}`, err);
+    if (savepointCreated && rawExecutor) {
+      try {
+        await rawExecutor.call(prisma, `ROLLBACK TO SAVEPOINT ${SAVEPOINT_NAME}`);
+        await rawExecutor.call(prisma, `RELEASE SAVEPOINT ${SAVEPOINT_NAME}`);
+      } catch (rbErr) {
+        logger.error(
+          `Failed to rollback promo savepoint for ${code}: ${rbErr instanceof Error ? rbErr.message : String(rbErr)}`,
+        );
+      }
+    }
+    logger.error(
+      `Failed to decrement promo usage for ${code}: ${err instanceof Error ? err.message : String(err)}`,
+    );
   }
 }

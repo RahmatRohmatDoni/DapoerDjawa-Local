@@ -1,26 +1,42 @@
-import * as crypto from 'crypto';
-
-import { BadGatewayException, BadRequestException, ForbiddenException, Injectable, Logger, NotFoundException } from '@nestjs/common';
+import * as crypto from 'node:crypto';
+import {
+  BadGatewayException,
+  BadRequestException,
+  ForbiddenException,
+  Injectable,
+  InternalServerErrorException,
+  Logger,
+  NotFoundException,
+} from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-
-import { SupabaseService } from '../../config/supabase.config';
-import { MidtransSnapResponse, MidtransVaNumber, MidtransWebhookPayload, PAYMENT_TERMINAL_STATUSES } from '../../types';
+import { PrismaService } from '../../prisma/prisma.service';
+import { EventsService } from '../../common/events/events.service';
 import { restorePromoUsage } from '../../common/utils/promo.util';
+import {
+  CurrentUserPayload,
+  MidtransSnapResponse,
+  MidtransWebhookPayload,
+  PAYMENT_TERMINAL_STATUSES,
+} from '../../types';
 
-function resolvePaymentMethod(paymentType: string, vaNumbers: MidtransVaNumber[] | undefined): string {
-  if (paymentType === 'bank_transfer' && Array.isArray(vaNumbers) && vaNumbers[0]?.bank) {
-    return `${String(vaNumbers[0].bank).toUpperCase()} Virtual Account`;
+function resolveOrderStatus(transactionStatus: string, fraudStatus?: string): string {
+  switch (transactionStatus) {
+    case 'capture':
+      if (fraudStatus === 'accept') return 'paid';
+      if (fraudStatus === 'deny') return 'cancelled';
+      return 'pending';
+    case 'settlement':
+      return 'paid';
+    case 'cancel':
+    case 'deny':
+    case 'expire':
+      return 'cancelled';
+    case 'refund':
+    case 'chargeback':
+      return 'refunded';
+    default:
+      return 'pending';
   }
-  return paymentType === 'echannel' ? 'Mandiri Bill Payment' : (paymentType || 'unknown');
-}
-
-function resolveOrderStatus(transactionStatus: string, fraudStatus: string): string {
-  if (transactionStatus === 'settlement' || (transactionStatus === 'capture' && fraudStatus === 'accept')) return 'paid';
-  if (transactionStatus === 'capture' && fraudStatus === 'deny') return 'cancelled';
-  if (['cancel', 'deny', 'expire'].includes(transactionStatus)) return 'cancelled';
-  if (transactionStatus === 'capture' && fraudStatus === 'challenge') return 'pending';
-  if (['refund', 'partial_refund', 'chargeback'].includes(transactionStatus)) return 'refunded';
-  return 'pending';
 }
 
 @Injectable()
@@ -28,271 +44,414 @@ export class PaymentService {
   private readonly logger = new Logger(PaymentService.name);
 
   constructor(
-    private supabaseService: SupabaseService,
-    private configService: ConfigService,
+    private readonly prisma: PrismaService,
+    private readonly configService: ConfigService,
+    private readonly eventsService: EventsService,
   ) {}
 
-  private getMidtransBaseUrl(): string {
-    return this.configService.get<string>('MIDTRANS_IS_PRODUCTION') === 'true'
+  private isMockMode(): boolean {
+    const provider = (this.configService.get<string>('PAYMENT_PROVIDER', 'mock') || 'mock')
+      .trim()
+      .toLowerCase();
+    return provider !== 'midtrans';
+  }
+
+  private getServerKey(): string {
+    if (this.isMockMode()) {
+      return this.configService.get<string>('MIDTRANS_SERVER_KEY', 'local-mock-midtrans-server-key');
+    }
+    return this.configService.getOrThrow<string>('MIDTRANS_SERVER_KEY');
+  }
+
+  private getSnapBaseUrl(): string {
+    const isProd = this.configService.get<string>('MIDTRANS_IS_PRODUCTION') === 'true';
+    return isProd
       ? 'https://app.midtrans.com/snap/v1/transactions'
       : 'https://app.sandbox.midtrans.com/snap/v1/transactions';
   }
 
-  private getMidtransCoreApiBaseUrl(): string {
-    return this.configService.get<string>('MIDTRANS_IS_PRODUCTION') === 'true'
-      ? 'https://api.midtrans.com/v2'
-      : 'https://api.sandbox.midtrans.com/v2';
+  private getCoreBaseUrl(): string {
+    const isProd = this.configService.get<string>('MIDTRANS_IS_PRODUCTION') === 'true';
+    return isProd ? 'https://api.midtrans.com/v2' : 'https://api.sandbox.midtrans.com/v2';
   }
 
-  /**
-   * Best-effort cancellation of an active Midtrans transaction when an order is cancelled.
-   * Never throws on 404 (user may not have opened Snap yet) or network errors so DB cancel succeeds.
-   */
   async cancelMidtransTransaction(orderId: string): Promise<void> {
+    if (this.isMockMode()) {
+      return;
+    }
+
     const serverKey = this.configService.get<string>('MIDTRANS_SERVER_KEY');
-    const trimmedOrderId = typeof orderId === 'string' ? orderId.trim() : '';
-    if (!serverKey || !trimmedOrderId) return;
+    if (!serverKey) return;
 
     try {
-      const res = await fetch(`${this.getMidtransCoreApiBaseUrl()}/${encodeURIComponent(trimmedOrderId)}/cancel`, {
+      const authHeader = `Basic ${Buffer.from(`${serverKey}:`).toString('base64')}`;
+      const res = await fetch(`${this.getCoreBaseUrl()}/${encodeURIComponent(orderId)}/cancel`, {
         method: 'POST',
-        headers: {
-          Accept: 'application/json',
-          Authorization: `Basic ${Buffer.from(`${serverKey}:`).toString('base64')}`,
-        },
+        headers: { Authorization: authHeader, Accept: 'application/json' },
         signal: AbortSignal.timeout(10000),
       });
-
-      if (!res.ok && res.status !== 404) {
-        const body = await res.text().catch(() => '');
-        this.logger.warn(`Midtrans cancel returned ${res.status} for order ${orderId}: ${body}`);
-      } else if (res.ok) {
-        this.logger.log(`Midtrans transaction cancelled for order ${orderId}`);
+      if (!res.ok) {
+        const text = await res.text().catch(() => '');
+        this.logger.warn(`Midtrans cancel for ${orderId} returned ${res.status}: ${text.slice(0, 200)}`);
       }
     } catch (err) {
-      this.logger.warn(
-        `Failed to cancel Midtrans transaction for order ${orderId}: ${err instanceof Error ? err.message : String(err)}`,
-      );
+      this.logger.warn(`Midtrans cancel failed for ${orderId}: ${String(err)}`);
     }
   }
 
   async createSnapToken(orderId: string, userId: string) {
-    const serverKey = this.configService.getOrThrow<string>('MIDTRANS_SERVER_KEY');
-    const supabase = this.supabaseService.adminClient;
+    const order = await this.prisma.order.findFirst({
+      where: { id: orderId, user_id: userId },
+      include: { order_items: true },
+    });
 
-    const { data: order, error: orderError } = await supabase
-      .from('orders')
-      .select('id, grand_total, user_id, customer_name, customer_phone, status')
-      .eq('id', orderId)
-      .single();
-
-    if (orderError || !order) throw new NotFoundException('Order tidak ditemukan');
-    if (order.user_id !== userId) throw new ForbiddenException('Anda tidak memiliki akses ke order ini');
-    if (order.status !== 'pending') {
-      throw new BadRequestException('Order harus berstatus pending untuk pembayaran');
+    if (!order) {
+      throw new NotFoundException('Pesanan tidak ditemukan');
     }
 
-    const grossAmount = Math.round(Number(order.grand_total));
-    if (!grossAmount || grossAmount <= 0) throw new BadRequestException('Total order tidak valid');
+    if (order.status !== 'pending') {
+      throw new BadRequestException(
+        `Pesanan dengan status '${order.status}' tidak dapat dibuatkan token pembayaran.`,
+      );
+    }
 
-    const rawFrontendUrl = this.configService.get<string>('FRONTEND_URL', 'https://www.dapoerdjawa.my.id');
-    const primaryFrontendUrl =
-      rawFrontendUrl.split(',').map((u) => u.trim()).find(Boolean)?.replace(/\/+$/, '') ||
-      'https://www.dapoerdjawa.my.id';
+    const grossAmount = Math.round(Number(order.grand_total) || 0);
+    if (grossAmount <= 0) {
+      throw new BadRequestException('Total pembayaran tidak valid');
+    }
 
-    const requestSnapToken = async (midtransOrderId: string) => {
-      let response: Response;
-      try {
-        response = await fetch(this.getMidtransBaseUrl(), {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Accept: 'application/json',
-            Authorization: `Basic ${Buffer.from(`${serverKey}:`).toString('base64')}`,
-          },
-          body: JSON.stringify({
-            transaction_details: { order_id: midtransOrderId, gross_amount: grossAmount },
-            customer_details: {
-              first_name: order.customer_name ? String(order.customer_name) : undefined,
-              phone: order.customer_phone ? String(order.customer_phone) : undefined,
-            },
-            callbacks: {
-              finish: `${primaryFrontendUrl}/order-success?order_id=${encodeURIComponent(orderId)}`,
-            },
-          }),
-          signal: AbortSignal.timeout(15000),
-        });
-      } catch (err) {
-        if (err instanceof DOMException && (err.name === 'AbortError' || err.name === 'TimeoutError')) {
-          throw new BadGatewayException('Layanan pembayaran tidak merespons, coba lagi nanti');
-        }
-        throw new BadGatewayException('Gagal menghubungi layanan pembayaran');
-      }
+    if (this.isMockMode()) {
+      return {
+        token: `mock-snap-${order.id}-${Date.now().toString(36)}`,
+        provider: 'mock',
+        order_id: order.id,
+        invoice_number: order.invoice_number,
+        gross_amount: grossAmount,
+      };
+    }
 
-      const data = (await response.json().catch(() => null)) as MidtransSnapResponse | null;
-      if (!data) {
-        this.logger.error(`Midtrans returned non-JSON response (HTTP ${response.status}) for order ${midtransOrderId}`);
-        throw new BadGatewayException('Layanan pembayaran mengembalikan respons tidak valid');
-      }
-      return { ok: response.ok, status: response.status, data };
+    const serverKey = this.getServerKey();
+    const authHeader = `Basic ${Buffer.from(`${serverKey}:`).toString('base64')}`;
+    const rawFrontendUrl = this.configService.get<string>('FRONTEND_URL', 'http://localhost:3000');
+    const primaryOrigin = rawFrontendUrl.split(',')[0].trim().replace(/\/+$/, '') || 'http://localhost:3000';
+
+    const requestSnap = async (midtransOrderId: string) => {
+      const payload = {
+        transaction_details: {
+          order_id: midtransOrderId,
+          gross_amount: grossAmount,
+        },
+        customer_details: {
+          first_name: order.customer_name || 'Pelanggan',
+          phone: order.customer_phone || '',
+        },
+        callbacks: {
+          finish: `${primaryOrigin}/order-success?order_id=${order.id}`,
+        },
+      };
+
+      const res = await fetch(this.getSnapBaseUrl(), {
+        method: 'POST',
+        headers: {
+          Authorization: authHeader,
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+        },
+        body: JSON.stringify(payload),
+        signal: AbortSignal.timeout(15000),
+      });
+
+      const data = (await res.json()) as MidtransSnapResponse;
+      return { ok: res.ok, data };
     };
 
-    let { ok, status, data } = await requestSnapToken(String(orderId));
-    if (!ok) {
-      const errMsg = data.error_messages?.[0] || '';
-      if (/already been used|sudah digunakan/i.test(errMsg)) {
-        const retryOrderId = `${orderId}-${Date.now().toString(36)}`;
-        ({ ok, status, data } = await requestSnapToken(retryOrderId));
+    try {
+      let attempt = await requestSnap(order.id);
+      if (!attempt.ok) {
+        const errText = (attempt.data.error_messages || []).join(' ').toLowerCase();
+        if (errText.includes('already been used') || errText.includes('sudah digunakan')) {
+          attempt = await requestSnap(`${order.id}-${Date.now().toString(36)}`);
+        }
       }
-    }
 
-    if (!ok) {
-      this.logger.error(`Midtrans API Error (HTTP ${status}):`, data.error_messages?.[0] || data);
-      if (status >= 500) {
-        throw new BadGatewayException('Layanan pembayaran sedang bermasalah, coba lagi nanti');
+      if (!attempt.ok || !attempt.data.token) {
+        throw new BadGatewayException(
+          attempt.data.error_messages?.join(', ') || 'Gagal membuat token Midtrans',
+        );
       }
-      throw new BadRequestException('Gagal membuat transaksi');
-    }
 
-    if (!data.token) {
-      this.logger.error('Midtrans API returned ok without token:', data);
-      throw new BadGatewayException('Token pembayaran tidak diterima dari layanan pembayaran');
+      return { token: attempt.data.token, provider: 'midtrans' };
+    } catch (err) {
+      if (err instanceof BadGatewayException) throw err;
+      this.logger.error('Midtrans Snap error:', err);
+      throw new BadGatewayException('Layanan pembayaran Midtrans sedang tidak tersedia');
     }
-
-    return { token: data.token };
   }
 
-  /**
-   * Process Midtrans payment webhook: verify signature, update order status, and restore reserved stock/promo on cancel or refund.
-   * @param body - Raw Midtrans webhook payload with order_id, signature_key, transaction_status, etc.
-   * @returns Processing result with order_id, final status, and payment_method
-   */
-  async handleWebhook(body: Record<string, unknown>) {
-    const serverKey = this.configService.getOrThrow<string>('MIDTRANS_SERVER_KEY');
-    const supabase = this.supabaseService.adminClient;
-
-    const {
-      order_id, status_code, gross_amount, signature_key,
-      transaction_status, payment_type, va_numbers, fraud_status,
-    } = body as unknown as MidtransWebhookPayload;
-
-    if (!order_id || !status_code || gross_amount === undefined || !signature_key || !transaction_status) {
-      throw new BadRequestException('Payload tidak lengkap');
+  async simulateMockPayment(
+    orderId: string,
+    targetStatus: 'settlement' | 'pending' | 'expire' | 'cancel' | 'refund',
+    paymentType: string | undefined,
+    actor: CurrentUserPayload,
+  ) {
+    if (!this.isMockMode()) {
+      throw new ForbiddenException('Endpoint simulasi hanya tersedia saat PAYMENT_PROVIDER=mock');
     }
 
-    if (String(order_id).startsWith('payment_notif_test_')) {
-      return { success: true, message: 'Test notification acknowledged', order_id };
+    const order = await this.prisma.order.findUnique({ where: { id: orderId } });
+    if (!order) {
+      throw new NotFoundException('Pesanan tidak ditemukan');
     }
 
-    const expectedSignature = crypto.createHash('sha512').update(`${order_id}${status_code}${gross_amount}${serverKey}`).digest('hex');
-    const expectedBuf = Buffer.from(expectedSignature, 'utf8');
-    const sigBuf = Buffer.from(String(signature_key), 'utf8');
-
-    if (expectedBuf.length !== sigBuf.length || !crypto.timingSafeEqual(expectedBuf, sigBuf)) {
-      throw new ForbiddenException('Signature tidak valid');
+    const isAdminOrOwner = actor.role === 'admin' || actor.role === 'owner';
+    if (!isAdminOrOwner && order.user_id !== actor.id) {
+      throw new ForbiddenException('Anda tidak memiliki izin mensimulasikan pembayaran pesanan ini');
+    }
+    if (targetStatus === 'refund' && !isAdminOrOwner) {
+      throw new ForbiddenException('Hanya admin/owner yang dapat mensimulasikan refund');
     }
 
-    const rawOrderId = String(order_id).trim();
-    const uuidMatch = /^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:-[a-z0-9]+)?$/i.exec(rawOrderId);
-    const dbOrderId = uuidMatch ? uuidMatch[1] : rawOrderId;
+    const currentStatus = (order.status || '').trim().toLowerCase();
+    const numericTotal = Number(order.grand_total);
+    const roundedTotal = Math.round(numericTotal || 0);
 
-    const parsedWebhookAmount = Number(gross_amount);
-    if (!Number.isFinite(parsedWebhookAmount) || parsedWebhookAmount <= 0) {
-      throw new BadRequestException('Jumlah pembayaran tidak valid');
-    }
-
-    const { data: existingOrder, error: fetchError } = await supabase
-      .from('orders')
-      .select('id, grand_total, status')
-      .eq('id', dbOrderId)
-      .single();
-
-    if (fetchError || !existingOrder) throw new NotFoundException({ error: 'Order tidak ditemukan', order_id: dbOrderId });
-
-    const dbGrandTotal = Math.round(Number(existingOrder.grand_total));
-    const webhookAmount = Math.round(parsedWebhookAmount);
-    if (!Number.isFinite(dbGrandTotal) || dbGrandTotal <= 0 || dbGrandTotal !== webhookAmount) {
-      this.logger.warn(`Amount mismatch! DB: ${dbGrandTotal}, Webhook: ${webhookAmount}, Order: ${order_id}`);
-      throw new ForbiddenException('Jumlah pembayaran tidak sesuai dengan order');
-    }
-
-    const paymentMethod = resolvePaymentMethod(payment_type, va_numbers);
-    const orderStatus = resolveOrderStatus(transaction_status, fraud_status ?? '');
-
-    // Skip already-terminal orders
-    const isAlreadyFinal = (PAYMENT_TERMINAL_STATUSES as readonly string[]).includes(existingOrder.status);
-    if (isAlreadyFinal) {
-      return { success: true, message: 'Order sudah diproses sebelumnya', order_id: dbOrderId, status: existingOrder.status };
-    }
-
-    // For paid/shipped/cancel_requested orders, ONLY allow transition to refunded.
-    // An expired/cancelled abandoned Snap retry must never cancel an already-paid/shipped order.
-    if (['paid', 'shipped', 'cancel_requested'].includes(existingOrder.status)) {
-      if (orderStatus !== 'refunded') {
-        return { success: true, message: 'Order sudah diproses sebelumnya', order_id: dbOrderId, status: existingOrder.status };
+    if (targetStatus === 'refund') {
+      if (!['paid', 'shipped', 'cancel_requested'].includes(currentStatus)) {
+        throw new BadRequestException(
+          `Pesanan dengan status '${currentStatus}' tidak dapat disimulasikan refund.`,
+        );
+      }
+    } else {
+      if (currentStatus !== 'pending') {
+        throw new BadRequestException(
+          `Pesanan dengan status '${currentStatus}' tidak dapat disimulasikan '${targetStatus}'. Finalisasi pesanan terlebih dahulu.`,
+        );
+      }
+      if (!Number.isFinite(numericTotal) || numericTotal <= 0 || roundedTotal <= 0) {
+        throw new BadRequestException('Total pembayaran tidak valid');
       }
     }
 
-    const { data: updatedRow, error: updateError } = await supabase
-      .from('orders')
-      .update({ status: orderStatus, payment_method: paymentMethod })
-      .eq('id', dbOrderId)
-      .eq('status', existingOrder.status)
-      .select('id')
-      .maybeSingle();
+    const grossAmount = `${roundedTotal}.00`;
+    const statusCode = targetStatus === 'settlement' ? '200' : targetStatus === 'pending' ? '201' : '202';
+    const serverKey = this.getServerKey();
+    const signatureKey = crypto
+      .createHash('sha512')
+      .update(`${order.id}${statusCode}${grossAmount}${serverKey}`)
+      .digest('hex');
 
-    if (updateError) throw updateError;
+    const isVaType = paymentType === 'bca_va' || paymentType === 'bni_va' || paymentType === 'bri_va';
+    const resolvedPaymentType =
+      targetStatus === 'refund'
+        ? order.payment_method || ''
+        : isVaType
+          ? 'bank_transfer'
+          : paymentType || 'qris';
 
-    if (!updatedRow) {
-      return { success: true, message: 'Order sudah diproses sebelumnya', order_id: dbOrderId };
+    const payload: MidtransWebhookPayload = {
+      order_id: order.id,
+      status_code: statusCode,
+      gross_amount: grossAmount,
+      signature_key: signatureKey,
+      transaction_status: targetStatus,
+      payment_type: resolvedPaymentType,
+      ...(targetStatus !== 'refund' && isVaType
+        ? { va_numbers: [{ bank: paymentType.replace('_va', ''), va_number: '88001234567890' }] }
+        : {}),
+    };
+
+    return this.handleWebhook(payload);
+  }
+
+  async handleWebhook(payload: MidtransWebhookPayload) {
+    if (!payload || typeof payload !== 'object') {
+      throw new BadRequestException('Payload webhook Midtrans tidak lengkap');
     }
 
-    // Stock is already reserved (decremented) atomically during checkout via reserve_stock RPC.
-    // Do NOT decrement again on paid webhook; only restore stock & promo on cancelled/refunded.
-    if (['cancelled', 'refunded'].includes(orderStatus)) {
-      const { data: items } = await supabase
-        .from('order_items')
-        .select('variant_id, qty')
-        .eq('order_id', dbOrderId);
-      if (items?.length) {
-        for (const item of items) {
-          if (!item.variant_id || !item.qty) continue;
-          try {
-            const { error: restoreErr } = await supabase.rpc('restore_stock', {
-              p_variant_id: item.variant_id,
-              p_qty: Number(item.qty),
+    const serverKey = this.getServerKey();
+    const {
+      order_id: rawOrderId,
+      status_code: statusCode,
+      gross_amount: grossAmount,
+      signature_key: signatureKey,
+      transaction_status: transactionStatus,
+      payment_type: paymentType,
+      fraud_status: fraudStatus,
+      va_numbers: vaNumbers,
+    } = payload;
+
+    const isNonEmptyString = (v: unknown): v is string => typeof v === 'string' && v.trim().length > 0;
+    if (
+      !isNonEmptyString(rawOrderId) ||
+      !isNonEmptyString(statusCode) ||
+      !isNonEmptyString(grossAmount) ||
+      !isNonEmptyString(signatureKey) ||
+      !isNonEmptyString(transactionStatus)
+    ) {
+      throw new BadRequestException('Payload webhook Midtrans tidak lengkap');
+    }
+
+    if (rawOrderId.startsWith('payment_notif_test_')) {
+      return { success: true, message: 'Test notification received' };
+    }
+
+    const parsedGrossAmount = Number(grossAmount);
+    if (!Number.isFinite(parsedGrossAmount) || parsedGrossAmount < 0) {
+      throw new BadRequestException('Nominal pembayaran tidak valid');
+    }
+
+    const expectedSignature = crypto
+      .createHash('sha512')
+      .update(`${rawOrderId}${statusCode}${grossAmount}${serverKey}`)
+      .digest('hex');
+
+    const providedBuf = Buffer.from(signatureKey.trim().toLowerCase(), 'utf8');
+    const expectedBuf = Buffer.from(expectedSignature, 'utf8');
+    const sigValid =
+      providedBuf.length === expectedBuf.length &&
+      crypto.timingSafeEqual(providedBuf, expectedBuf);
+
+    if (!sigValid) {
+      throw new ForbiddenException('Invalid Midtrans signature');
+    }
+
+    const uuidMatch = rawOrderId.match(
+      /^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/i,
+    );
+    const orderId = uuidMatch ? uuidMatch[1] : rawOrderId;
+
+    const existingOrder = await this.prisma.order.findUnique({
+      where: { id: orderId },
+      include: { order_items: true },
+    });
+
+    if (!existingOrder) {
+      throw new NotFoundException('Order tidak ditemukan');
+    }
+
+    const expectedAmount = Math.round(Number(existingOrder.grand_total) || 0);
+    const receivedAmount = Math.round(parsedGrossAmount);
+    if (expectedAmount !== receivedAmount) {
+      throw new ForbiddenException('Nominal pembayaran tidak sesuai dengan total pesanan');
+    }
+
+    const currentStatus = (existingOrder.status || 'pending').trim().toLowerCase();
+    const normalizedTxStatus = transactionStatus.trim().toLowerCase();
+    const safeFraudStatus = typeof fraudStatus === 'string' ? fraudStatus.trim().toLowerCase() : undefined;
+
+    if (currentStatus === 'draft') {
+      throw new BadRequestException('Pesanan berstatus draft belum difinalisasi dan tidak dapat memproses pembayaran.');
+    }
+
+    if ((PAYMENT_TERMINAL_STATUSES as readonly string[]).includes(currentStatus)) {
+      return { success: true, message: `Order sudah pada status terminal (${currentStatus})`, status: currentStatus };
+    }
+
+    if (normalizedTxStatus === 'partial_refund') {
+      if (!['paid', 'shipped', 'cancel_requested'].includes(currentStatus)) {
+        return {
+          success: true,
+          message: `Abaikan partial_refund untuk pesanan berstatus ${currentStatus}`,
+          status: currentStatus,
+          order_id: orderId,
+        };
+      }
+      this.logger.warn(
+        `Partial refund diterima untuk order ${orderId} (status tetap '${currentStatus}', stok/promo tidak dikembalikan otomatis).`,
+      );
+      return {
+        success: true,
+        message: 'Notifikasi partial_refund diterima; status dan stok tidak diubah otomatis.',
+        status: currentStatus,
+        order_id: orderId,
+        payment_method: existingOrder.payment_method || null,
+      };
+    }
+
+    const newStatus = resolveOrderStatus(normalizedTxStatus, safeFraudStatus);
+
+    if (newStatus === 'refunded' && !['paid', 'shipped', 'cancel_requested'].includes(currentStatus)) {
+      return { success: true, message: `Abaikan transisi ${currentStatus} -> ${newStatus}`, status: currentStatus };
+    }
+
+    if (['paid', 'shipped', 'cancel_requested'].includes(currentStatus) && newStatus !== 'refunded') {
+      return { success: true, message: `Abaikan transisi ${currentStatus} -> ${newStatus}`, status: currentStatus };
+    }
+
+    const safePaymentType = typeof paymentType === 'string' ? paymentType.trim() : '';
+    const vaBank =
+      Array.isArray(vaNumbers) && typeof vaNumbers[0]?.bank === 'string' ? vaNumbers[0].bank.trim() : '';
+
+    let formattedPaymentMethod = existingOrder.payment_method || null;
+    if (newStatus !== 'refunded' || !formattedPaymentMethod) {
+      if (safePaymentType === 'bank_transfer' && vaBank) {
+        formattedPaymentMethod = `${vaBank.toUpperCase()} Virtual Account`;
+      } else if (safePaymentType) {
+        formattedPaymentMethod = safePaymentType;
+      }
+    }
+
+    // Do NOT auto-restore warehouse stock when transitioning shipped -> refunded (parcel in transit)
+    const shouldRestore =
+      ((newStatus === 'cancelled' && currentStatus === 'pending') ||
+        (newStatus === 'refunded' && ['paid', 'cancel_requested'].includes(currentStatus))) &&
+      currentStatus !== newStatus;
+
+    try {
+      const updated = await this.prisma.$transaction(async (tx) => {
+        const res = await tx.order.updateMany({
+          where: { id: orderId, status: currentStatus },
+          data: {
+            status: newStatus,
+            ...(formattedPaymentMethod ? { payment_method: formattedPaymentMethod } : {}),
+          },
+        });
+
+        if (res.count > 0 && shouldRestore) {
+          for (const item of existingOrder.order_items) {
+            if (!item.variant_id) continue;
+            await tx.produkVarian.updateMany({
+              where: { id: item.variant_id },
+              data: { stok: { increment: item.qty } },
             });
-            if (restoreErr) {
-              this.logger.error(`Failed to restore stock for variant ${item.variant_id} on payment ${orderStatus}: ${restoreErr.message}`);
-            }
-          } catch (err) {
-            this.logger.error(
-              `Exception restoring stock for variant ${item.variant_id} on payment ${orderStatus}: ${err instanceof Error ? err.message : String(err)}`,
-            );
+          }
+          if (existingOrder.promo_code) {
+            await restorePromoUsage(tx, existingOrder.promo_code, this.logger);
           }
         }
-        this.logger.log(`Stock restored for ${orderStatus} payment order ${dbOrderId}`);
+
+        return res.count;
+      });
+
+      if (updated === 0) {
+        const latest = await this.prisma.order.findUnique({
+          where: { id: orderId },
+          select: { status: true, payment_method: true },
+        });
+        const actualStatus = (latest?.status || currentStatus).trim().toLowerCase();
+        this.logger.warn(
+          `Webhook payment race pada order ${orderId}: expected '${currentStatus}', actual '${actualStatus}'`,
+        );
+        return {
+          success: true,
+          message: `Status pesanan berubah secara bersamaan (${actualStatus})`,
+          status: actualStatus,
+          order_id: orderId,
+          payment_method: latest?.payment_method ?? existingOrder.payment_method ?? null,
+        };
       }
 
-      // Restore promo usage
-      const { data: orderData } = await supabase
-        .from('orders')
-        .select('promo_code, discount')
-        .eq('id', dbOrderId)
-        .single();
-      const normalizedPromo = typeof orderData?.promo_code === 'string' ? orderData.promo_code.trim().toUpperCase() : '';
-      if (normalizedPromo && Number(orderData?.discount) > 0) {
-        await restorePromoUsage(supabase, normalizedPromo);
-        this.logger.log(`Promo usage restored for code ${normalizedPromo} on payment ${orderStatus} (order ${dbOrderId})`);
-      }
+      this.eventsService.emitOrderUpdate(orderId, existingOrder.user_id, newStatus);
+
+      return {
+        success: true,
+        status: newStatus,
+        order_id: orderId,
+        payment_method: formattedPaymentMethod,
+      };
+    } catch (err) {
+      this.logger.error(`Webhook DB update failed for order ${orderId}:`, err);
+      throw new InternalServerErrorException('Gagal memperbarui status pembayaran');
     }
-
-    return {
-      success: true,
-      message: 'Webhook berhasil diproses',
-      order_id: dbOrderId,
-      status: orderStatus,
-      payment_method: paymentMethod,
-    };
   }
 }

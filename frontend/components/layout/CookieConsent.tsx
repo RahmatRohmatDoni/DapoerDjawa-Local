@@ -5,7 +5,10 @@ import Link from 'next/link';
 import Script from 'next/script';
 import { Cookie } from 'lucide-react';
 
-const CF_BEACON_TOKEN = process.env.NEXT_PUBLIC_CF_BEACON_TOKEN;
+const CF_BEACON_TOKEN =
+  process.env.NEXT_PUBLIC_ENABLE_ANALYTICS === 'true'
+    ? process.env.NEXT_PUBLIC_CF_BEACON_TOKEN
+    : undefined;
 
 export default function CookieConsent() {
   const [show, setShow] = useState(false);

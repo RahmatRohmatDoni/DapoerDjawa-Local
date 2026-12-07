@@ -1,4 +1,6 @@
+import * as path from 'node:path';
 import * as compression from 'compression';
+import * as cookieParser from 'cookie-parser';
 
 import { ValidationPipe } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
@@ -12,27 +14,48 @@ import { HttpExceptionFilter } from './common/filters/http-exception.filter';
 
 async function bootstrap() {
   const app = await NestFactory.create<NestExpressApplication>(AppModule, { rawBody: true });
-  app.set('trust proxy', 1);
-  app.useBodyParser('json', { limit: '1mb' });
-  app.useBodyParser('urlencoded', { limit: '1mb', extended: true });
   const cfg = app.get(ConfigService);
-  app.use(compression());
-  app.use(helmet({
-    hsts: {
-      maxAge: 63072000, // 2 years
-      includeSubDomains: true,
-      preload: true,
-    },
-  }));
-  const allowedOrigins = cfg.get<string>('FRONTEND_URL', 'http://localhost:3000')
+
+  const trustProxy = Number(cfg.get<string>('TRUST_PROXY', '0')) || 0;
+  if (trustProxy > 0) {
+    app.set('trust proxy', trustProxy);
+  }
+
+  const allowedOrigins = cfg
+    .get<string>('FRONTEND_URL', 'http://localhost:3000,http://127.0.0.1:3000')
     .split(',')
-    .map(url => url.trim())
+    .map((url) => url.trim().replace(/\/+$/, ''))
     .filter(Boolean);
+
   app.enableCors({
     origin: allowedOrigins,
     methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
     credentials: true,
   });
+
+  const enableHsts = cfg.get<string>('ENABLE_HSTS') === 'true';
+  app.use(
+    helmet({
+      crossOriginResourcePolicy: { policy: 'cross-origin' },
+      hsts: enableHsts
+        ? {
+            maxAge: 63072000,
+            includeSubDomains: true,
+            preload: true,
+          }
+        : false,
+    }),
+  );
+
+  app.useBodyParser('json', { limit: '1mb' });
+  app.useBodyParser('urlencoded', { limit: '1mb', extended: true });
+  app.use(cookieParser());
+  app.use(compression());
+
+  const uploadDirCfg = cfg.get<string>('UPLOAD_DIR', 'uploads');
+  const uploadDir = path.isAbsolute(uploadDirCfg) ? uploadDirCfg : path.resolve(process.cwd(), uploadDirCfg);
+  app.useStaticAssets(uploadDir, { prefix: '/uploads/' });
+
   app.useGlobalPipes(
     new ValidationPipe({
       whitelist: true,
@@ -44,8 +67,8 @@ async function bootstrap() {
 
   if (cfg.get<string>('ENABLE_SWAGGER') === 'true') {
     const swaggerConfig = new DocumentBuilder()
-      .setTitle('DapoerDjawa API')
-      .setDescription('REST API untuk sistem e-commerce single-merchant DapoerDjawa')
+      .setTitle('DapoerDjawa API (Local)')
+      .setDescription('REST API lokal DapoerDjawa berbasis PostgreSQL Native + Prisma')
       .setVersion('1.0')
       .addBearerAuth()
       .build();

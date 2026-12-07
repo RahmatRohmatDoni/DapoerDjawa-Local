@@ -1,17 +1,27 @@
-import { BadRequestException, Body, Controller, ForbiddenException, Get, HttpCode, HttpStatus, InternalServerErrorException, Logger, NotFoundException, Post, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, HttpCode, HttpStatus, Post, UseGuards } from '@nestjs/common';
 import { SkipThrottle } from '@nestjs/throttler';
-
+import { IsIn, IsOptional, IsString, IsUUID } from 'class-validator';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
 import { AuthGuard } from '../../common/guards/auth.guard';
-import { CurrentUserPayload } from '../../types';
+import { CurrentUserPayload, MidtransWebhookPayload } from '../../types';
 import { TokenizeDto } from './dto/tokenize.dto';
 import { PaymentService } from './payment.service';
 
+class SimulateMockPaymentDto {
+  @IsUUID('4')
+  order_id!: string;
+
+  @IsIn(['settlement', 'pending', 'expire', 'cancel', 'refund'])
+  status!: 'settlement' | 'pending' | 'expire' | 'cancel' | 'refund';
+
+  @IsOptional()
+  @IsString()
+  payment_type?: string;
+}
+
 @Controller('payment')
 export class PaymentController {
-  private readonly logger = new Logger(PaymentController.name);
-
-  constructor(private paymentService: PaymentService) {}
+  constructor(private readonly paymentService: PaymentService) {}
 
   @Post('tokenize')
   @UseGuards(AuthGuard)
@@ -19,31 +29,31 @@ export class PaymentController {
     return this.paymentService.createSnapToken(dto.order_id, user.id);
   }
 
+  @Post('mock/simulate')
+  @HttpCode(HttpStatus.OK)
+  @UseGuards(AuthGuard)
+  async simulateMockPayment(
+    @Body() dto: SimulateMockPaymentDto,
+    @CurrentUser() user: CurrentUserPayload,
+  ) {
+    return this.paymentService.simulateMockPayment(
+      dto.order_id,
+      dto.status,
+      dto.status === 'refund' ? dto.payment_type || '' : dto.payment_type || 'qris',
+      user,
+    );
+  }
+
   @Post('webhook')
   @SkipThrottle()
   @HttpCode(HttpStatus.OK)
   async handleWebhook(@Body() body: Record<string, unknown>) {
-    try {
-      return await this.paymentService.handleWebhook(body);
-    } catch (error) {
-      // Re-throw auth failures so attacker gets 403, not 200
-      if (error instanceof ForbiddenException) throw error;
-      // Re-throw 400/404 so Midtrans retries on transient failures
-      if (error instanceof BadRequestException || error instanceof NotFoundException) throw error;
-      const orderId = body?.order_id ?? 'unknown';
-      const txStatus = body?.transaction_status ?? 'unknown';
-      this.logger.error(
-        `Webhook processing failed | order_id=${orderId} transaction_status=${txStatus}`,
-        error instanceof Error ? error.stack : String(error),
-      );
-      // Return 500 on unexpected/DB errors so Midtrans retries transient outages
-      throw new InternalServerErrorException('Gagal memproses webhook pembayaran');
-    }
+    return this.paymentService.handleWebhook(body as unknown as MidtransWebhookPayload);
   }
 
   @Get('webhook')
   @SkipThrottle()
   webhookHealthCheck() {
-    return { success: true, message: 'Midtrans webhook endpoint aktif' };
+    return { success: true, message: 'Midtrans webhook endpoint aktif (local)' };
   }
 }

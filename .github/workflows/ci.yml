@@ -36,16 +36,18 @@ jobs:
       - run: npm test -- --ci --coverage
 
   frontend:
-    name: Frontend (lint + build + seo)
+    name: Frontend (lint + typecheck + build)
     runs-on: ubuntu-latest
     defaults:
       run:
         working-directory: frontend
 
     env:
-      NEXT_PUBLIC_API_URL: https://dapoerdjawa.onrender.com
-      NEXT_PUBLIC_SUPABASE_URL: https://placeholder.supabase.co
-      NEXT_PUBLIC_SUPABASE_ANON_KEY: placeholder
+      NEXT_PUBLIC_API_URL: /api/backend
+      NEXT_PUBLIC_SITE_URL: http://localhost:3000
+      BACKEND_INTERNAL_URL: http://127.0.0.1:3001
+      NEXT_PUBLIC_PAYMENT_PROVIDER: mock
+      NEXT_PUBLIC_SHIPPING_PROVIDER: mock
 
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -63,9 +65,3 @@ jobs:
       - run: npx tsc --noEmit
 
       - run: npm run build
-
-      # Checks live production (https://www.dapoerdjawa.my.id); skip on PRs so prod hiccups don't block unrelated PRs
-      - name: Live production SEO check
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-        continue-on-error: true
-        run: npm run seo:check

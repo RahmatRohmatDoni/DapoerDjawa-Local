@@ -22,10 +22,11 @@ export interface Order {
     qty: number;
     price: number;
     product_name?: string;
+    product_image?: string | null;
     ukuran?: string;
     produk_varian?: {
-      img?: string;
-    };
+      img?: string | null;
+    } | null;
   }[];
 }
 

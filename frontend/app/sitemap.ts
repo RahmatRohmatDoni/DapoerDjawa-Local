@@ -1,8 +1,9 @@
 import type { MetadataRoute } from 'next';
-import { createClient } from '@supabase/supabase-js';
+import { SERVER_API_URL, safeJson } from '@/lib/api';
 import { STORE_DOMAIN } from '@/lib/store-defaults';
 
-// Content-change dates, set by hand. Update ONLY when that page's copy changes.
+export const dynamic = 'force-dynamic';
+
 const STATIC_PAGES: Array<{ path: string; lastModified: string }> = [
   { path: '/', lastModified: '2026-11-01' },
   { path: '/faq', lastModified: '2026-11-01' },
@@ -18,7 +19,6 @@ const STATIC_PAGES: Array<{ path: string; lastModified: string }> = [
   { path: '/panduan/kue-kering-tahan-berapa-lama', lastModified: '2026-11-01' },
   { path: '/panduan/kue-kering-untuk-hajatan', lastModified: '2026-11-01' },
   { path: '/panduan/kue-kering-khas-kalimantan-timur', lastModified: '2026-12-03' },
-
   { path: '/terms-conditions', lastModified: '2026-10-01' },
   { path: '/return-policy', lastModified: '2026-10-01' },
   { path: '/privacy-policy', lastModified: '2026-10-01' },
@@ -27,8 +27,6 @@ const STATIC_PAGES: Array<{ path: string; lastModified: string }> = [
 export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   const base = STORE_DOMAIN;
 
-  const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
-  const supabaseAnonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
   let produk: Array<{
     id: string;
     slug?: string | null;
@@ -36,28 +34,30 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     produk_varian?: Array<{ img: string | null }> | null;
   }> = [];
 
-  if (supabaseUrl && supabaseAnonKey) {
-    try {
-      const supabase = createClient(supabaseUrl, supabaseAnonKey, {
-        auth: { persistSession: false, autoRefreshToken: false },
-      });
-      const { data } = await supabase
-        .from('produk')
-        .select('id, slug, created_at, produk_varian(img)');
-      produk = (data as typeof produk) ?? [];
-    } catch {
-      produk = [];
+  try {
+    const res = await fetch(`${SERVER_API_URL}/public/products`, {
+      cache: 'no-store',
+      signal: AbortSignal.timeout(5000),
+    });
+    if (res.ok) {
+      const payload = await safeJson<{ data?: typeof produk }>(res, {});
+      produk = payload.data ?? [];
     }
+  } catch {
+    produk = [];
   }
 
   const productEntries: MetadataRoute.Sitemap = produk.map((p) => ({
     url: `${base}/product/${p.slug || p.id}`,
     lastModified: new Date(p.created_at),
-    images: [...new Set(
-      (p.produk_varian ?? [])
-        .map((v) => v.img)
-        .filter((url): url is string => Boolean(url)),
-    )],
+    images: [
+      ...new Set(
+        (p.produk_varian ?? [])
+          .map((v) => v.img)
+          .filter((url): url is string => Boolean(url))
+          .map((url) => (url.startsWith('/') ? `${base}${url}` : url)),
+      ),
+    ],
   }));
 
   const staticEntries: MetadataRoute.Sitemap = STATIC_PAGES.map((p) => ({

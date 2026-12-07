@@ -99,29 +99,33 @@ export function getCourierType(shippingCourier: string | null): string {
 
   if (company === 'jne') {
     if (has(['reguler', 'regular', 'reg'])) return 'reg';
-    if (has(['yes'])) return 'yes';
-    if (has(['oke'])) return 'oke';
+    if (has(['yes', 'yakin esok sampai'])) return 'yes';
+    if (has(['oke', 'ongkos kirim ekonomis'])) return 'oke';
     if (has(['ctc', 'city courier'])) return 'ctc';
     if (has(['sps', 'super speed'])) return 'sps';
     if (has(['jtr 150 250', 'jtr>150-<250', 'jtr_150_250'])) return 'jtr_150_250';
     if (has(['jtr 250', 'jtr>250', 'jtr_250'])) return 'jtr_250';
     if (has(['jtr 150', 'jtr<150', 'jtr_150'])) return 'jtr_150';
     if (has(['jtr', 'trucking'])) return 'jtr';
+    if (has(['same day', 'same_day', 'sameday'])) return 'same_day';
+    if (has(['standard', 'standar'])) return 'standard';
   }
 
   if (company === 'jnt') {
     if (has(['super'])) return 'super';
     if (has(['cargo'])) return 'cargo';
-    if (has(['ez', 'reguler', 'regular', 'reg'])) return 'ez';
+    if (has(['same day', 'same_day', 'sameday'])) return 'same_day';
+    if (has(['ez', 'reguler', 'regular', 'reg', 'standard', 'standar'])) return 'ez';
   }
 
   if (company === 'sicepat') {
-    if (has(['best'])) return 'best';
+    if (has(['best', 'besok sampai tujuan'])) return 'best';
     if (has(['gokil', 'cargo'])) return 'gokil';
     if (has(['siunt', 'siuntung'])) return 'siunt';
-    if (has(['halu'])) return 'halu';
+    if (has(['halu', 'harga mulai lima ribu'])) return 'halu';
     if (has(['sds', 'same day', 'sameday'])) return 'sds';
     if (has(['reguler', 'regular', 'reg'])) return 'reg';
+    if (has(['standard', 'standar'])) return 'standard';
   }
 
   if (company === 'anteraja') {
@@ -130,20 +134,28 @@ export function getCourierType(shippingCourier: string | null): string {
     if (has(['economy', 'ekonomi'])) return 'economy';
     if (has(['cargo'])) return 'cargo';
     if (has(['reguler', 'regular', 'reg'])) return 'reg';
+    if (has(['standard', 'standar'])) return 'standard';
   }
 
   if (company === 'ninja') {
     if (has(['next day', 'next_day', 'nextday'])) return 'next_day';
+    if (has(['same day', 'same_day', 'sameday'])) return 'same_day';
     if (has(['express', 'ekspres'])) return 'express';
+    if (has(['standard', 'standar'])) return 'standard';
+    if (has(['reguler', 'regular', 'reg'])) return 'reg';
+  }
+
+  if (company === 'ide') {
+    if (has(['same day', 'same_day', 'sameday'])) return 'same_day';
     if (has(['standard', 'standar'])) return 'standard';
     if (has(['reguler', 'regular', 'reg'])) return 'reg';
   }
 
   if (company === 'tiki') {
     if (has(['reguler', 'regular', 'reg'])) return 'reg';
-    if (has(['ons'])) return 'ons';
-    if (has(['sds'])) return 'sds';
-    if (has(['eko'])) return 'eko';
+    if (has(['ons', 'over night service'])) return 'ons';
+    if (has(['sds', 'same day', 'sameday'])) return 'sds';
+    if (has(['eko', 'economy', 'ekonomi'])) return 'eko';
   }
 
   if (company === 'wahana') return 'normal';

@@ -1,36 +1,37 @@
-import { IsNotEmpty, IsNumber, IsOptional, IsString, Max, Min } from 'class-validator';
+import { IsNotEmpty, IsNumber, IsString, Max, Min, ValidateIf } from 'class-validator';
 
 export class RatesDto {
   @IsNotEmpty({ message: 'Tujuan tidak valid' })
   @IsString()
   destination!: string;
 
-  @IsOptional()
-  @IsNumber()
+  @ValidateIf((_o, v) => v !== undefined)
+  @IsNumber({ allowNaN: false, allowInfinity: false })
   @Min(1)
   @Max(100000)
   weight?: number;
 
-  @IsOptional()
-  @IsNumber()
+  @ValidateIf((_o, v) => v !== undefined)
+  @IsNumber({ allowNaN: false, allowInfinity: false })
   @Min(1)
   @Max(1000)
   length?: number;
 
-  @IsOptional()
-  @IsNumber()
+  @ValidateIf((_o, v) => v !== undefined)
+  @IsNumber({ allowNaN: false, allowInfinity: false })
   @Min(1)
   @Max(1000)
   width?: number;
 
-  @IsOptional()
-  @IsNumber()
+  @ValidateIf((_o, v) => v !== undefined)
+  @IsNumber({ allowNaN: false, allowInfinity: false })
   @Min(1)
   @Max(1000)
   height?: number;
 
-  @IsOptional()
-  @IsNumber()
+  @ValidateIf((_o, v) => v !== undefined)
+  @IsNumber({ allowNaN: false, allowInfinity: false })
   @Min(0)
+  @Max(999_999_999)
   itemValue?: number;
 }

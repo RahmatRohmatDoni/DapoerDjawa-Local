@@ -4,7 +4,7 @@ import React, { useState } from 'react';
 import Link from 'next/link';
 import { ArrowLeft, Loader2 } from 'lucide-react';
 
-import { supabase } from '@/lib/supabase';
+import { apiFetch, safeJson } from '@/lib/api';
 import { toast } from '@/components/ui/toast';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -17,50 +17,73 @@ export default function ForgotPassForm() {
   const handleResetPassword = async (e: React.FormEvent) => {
     e.preventDefault();
     if (isLoading) return;
-    const cleanEmail = email.trim();
+    const cleanEmail = email.trim().toLowerCase();
 
     if (!cleanEmail) {
       return toast.add({ type: 'error', title: 'Ups, Perhatian!', description: 'Alamat email wajib diisi.' });
     }
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
-      return toast.add({ type: 'error', title: 'Email Tidak Valid', description: 'Silakan masukkan alamat email yang valid.' });
+      return toast.add({
+        type: 'error',
+        title: 'Email Tidak Valid',
+        description: 'Silakan masukkan alamat email yang valid.',
+      });
     }
 
     setIsLoading(true);
-
-    const { error } = await supabase.auth.resetPasswordForEmail(cleanEmail, {
-      redirectTo: `${window.location.origin}/auth/callback?next=/update-password`,
-    });
-
-    if (error) {
+    try {
+      const res = await apiFetch('/auth/forgot-password', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: cleanEmail }),
+      });
+      const data = await safeJson<{ message?: string; error?: string }>(res);
+      if (!res.ok) {
+        toast.add({
+          type: 'error',
+          title: 'Pengiriman Gagal',
+          description: data.error || 'Gagal mengirimkan link reset password.',
+        });
+      } else {
+        toast.add({
+          type: 'success',
+          title: 'Email Terkirim!',
+          description:
+            data.message ||
+            `Instruksi reset password dikirim ke ${cleanEmail} (cek Mailpit http://localhost:8025 atau terminal backend).`,
+        });
+        setEmail('');
+      }
+    } catch {
       toast.add({
         type: 'error',
         title: 'Pengiriman Gagal',
-        description: 'Gagal mengirimkan link reset password. Silakan coba lagi.',
+        description: 'Tidak dapat menghubungi server lokal.',
       });
-    } else {
-      toast.add({
-        type: 'success',
-        title: 'Email Terkirim!',
-        description: `Instruksi untuk mengatur ulang password telah dikirim ke ${cleanEmail}.`,
-      });
-      setEmail('');
+    } finally {
+      setIsLoading(false);
     }
-
-    setIsLoading(false);
   };
 
   return (
     <div className="relative w-full max-w-md overflow-hidden rounded-2xl border border-gray-100 bg-white p-6 shadow-xl md:p-8">
       <div className="mb-8 text-center">
         <h1 className="mb-2 text-2xl font-bold">Atur Ulang Kata Sandi</h1>
-        <p className="text-sm text-gray-500">Masukkan alamat email Anda untuk menerima instruksi pengaturan ulang</p>
+        <p className="text-sm text-gray-500">Masukkan alamat email Anda untuk menerima link pengaturan ulang</p>
       </div>
 
       <form className="space-y-5" onSubmit={handleResetPassword}>
         <div className="space-y-2">
           <Label htmlFor="email">Email</Label>
-          <Input id="email" type="email" placeholder="email@contoh.com" value={email} onChange={(e) => setEmail(e.target.value)} disabled={isLoading} autoComplete="email" />
+          <Input
+            id="email"
+            type="email"
+            placeholder="nama@gmail.com"
+            value={email}
+            onChange={(e) => setEmail(e.target.value)}
+            disabled={isLoading}
+            autoComplete="email"
+          />
         </div>
 
         <Button type="submit" disabled={isLoading} className="mt-2 w-full bg-black text-white hover:bg-gray-800">
@@ -76,7 +99,10 @@ export default function ForgotPassForm() {
       </form>
 
       <div className="mt-8 text-center">
-        <Link href="/login" className="inline-flex items-center gap-2 text-sm font-semibold text-gray-600 transition-colors hover:text-black">
+        <Link
+          href="/login"
+          className="inline-flex items-center gap-2 text-sm font-semibold text-gray-600 transition-colors hover:text-black"
+        >
           <ArrowLeft className="h-4 w-4" />
           Kembali ke Login
         </Link>

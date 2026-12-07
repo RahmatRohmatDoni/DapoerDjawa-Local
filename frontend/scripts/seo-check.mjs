@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /* eslint-disable @typescript-eslint/no-unused-expressions */
-// Usage: node scripts/seo-check.mjs https://www.dapoerdjawa.my.id
-const STORE_ORIGIN = 'https://www.dapoerdjawa.my.id';
+// Usage: node scripts/seo-check.mjs http://localhost:3000
+const STORE_ORIGIN = (process.env.NEXT_PUBLIC_SITE_URL || 'http://localhost:3000').replace(/\/$/, '');
 const BASE = (process.argv[2] || STORE_ORIGIN).replace(/\/$/, '');
 const FETCH_TIMEOUT_MS = 15000;
 const fails = [];
@@ -147,8 +147,8 @@ function collectAssetUrls(html) {
       try { JSON.parse(l); } catch { bad(`product json-ld block ${i} does not parse`); }
     }
   } else {
-    // Product URLs may be absent if Supabase query returned empty (e.g. CI with placeholder creds)
-    ok('no product urls in sitemap (dynamic, needs Supabase)');
+    // Product URLs may be absent if local backend API was unreachable
+    ok('no product urls in sitemap (dynamic, needs backend API)');
   }
 
   // llms.txt & RSS

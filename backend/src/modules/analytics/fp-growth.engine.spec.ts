@@ -355,5 +355,22 @@ describe('FP-Growth Engine', () => {
       expect(runFpGrowth(transactions, 0.1, -0.1)).toBeNull();
       expect(runFpGrowth(transactions, 0.1, 1.2)).toBeNull();
     });
+
+    it('handles Object.prototype key names safely via Map without crashing or NaN metrics', () => {
+      const protoTxns: string[][] = [
+        ['constructor', 'toString', 'hasOwnProperty'],
+        ['constructor', 'toString', 'hasOwnProperty'],
+        ['constructor', 'toString', 'hasOwnProperty'],
+        ['__proto__'],
+      ];
+      const res = runFpGrowth(protoTxns, 0.5, 0.5)!;
+      expect(res).not.toBeNull();
+      expect(res.rules.length).toBeGreaterThan(0);
+      for (const rule of res.rules) {
+        expect(Number.isFinite(rule.support)).toBe(true);
+        expect(Number.isFinite(rule.confidence)).toBe(true);
+        expect(Number.isFinite(rule.lift)).toBe(true);
+      }
+    });
   });
 });

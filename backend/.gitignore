@@ -1,7 +1,7 @@
-# Environment files
-.env
+# Environment files (local .env intentionally tracked; keep backups ignored)
 .env.*
 !.env.example
+*.bak
 
 # Dependencies
 node_modules/

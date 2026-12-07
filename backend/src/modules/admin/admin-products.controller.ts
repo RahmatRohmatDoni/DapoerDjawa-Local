@@ -1,5 +1,16 @@
-import { Body, Controller, Delete, HttpCode, HttpStatus, Param, ParseUUIDPipe, Patch, Post, UseGuards } from '@nestjs/common';
-
+import {
+  Body,
+  Controller,
+  Delete,
+  Get,
+  HttpCode,
+  HttpStatus,
+  Param,
+  ParseUUIDPipe,
+  Patch,
+  Post,
+  UseGuards,
+} from '@nestjs/common';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
 import { Roles } from '../../common/decorators/roles.decorator';
 import { AuthGuard } from '../../common/guards/auth.guard';
@@ -14,6 +25,11 @@ import { UpdateProductDto } from './dto/update-product.dto';
 export class AdminProductsController {
   constructor(private readonly adminService: AdminService) {}
 
+  @Get()
+  async getAllProducts() {
+    return this.adminService.getAllProducts();
+  }
+
   @Post()
   @HttpCode(HttpStatus.CREATED)
   async createProduct(@Body() dto: CreateProductDto, @CurrentUser() user: CurrentUserPayload) {
@@ -22,18 +38,18 @@ export class AdminProductsController {
 
   @Patch(':id')
   async updateProduct(
-    @Param('id', ParseUUIDPipe) variantId: string,
+    @Param('id', ParseUUIDPipe) id: string,
     @Body() dto: UpdateProductDto,
     @CurrentUser() user: CurrentUserPayload,
   ) {
-    return this.adminService.updateProduct(variantId, dto, user);
+    return this.adminService.updateProduct(id, dto, user);
   }
 
   @Delete(':id')
   async deleteProduct(
-    @Param('id', ParseUUIDPipe) variantId: string,
+    @Param('id', ParseUUIDPipe) id: string,
     @CurrentUser() user: CurrentUserPayload,
   ) {
-    return this.adminService.deleteProduct(variantId, user);
+    return this.adminService.deleteProduct(id, user);
   }
 }

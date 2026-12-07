@@ -2,8 +2,7 @@
 
 import React, { useState, useEffect, useCallback } from 'react';
 import Image from 'next/image';
-import { supabase } from '@/lib/supabase';
-import { API_URL } from '@/lib/api';
+import { apiFetch } from '@/lib/api';
 import {
   AlertDialog,
   AlertDialogAction,
@@ -42,11 +41,11 @@ type ModalItem =
   | Partial<AdminUser>;
 
 type AdminApiResult = {
-  alreadyAdmin?: boolean;
   error?: string;
   message?: string;
   promoted?: boolean;
   created?: boolean;
+  inviteUrl?: string;
 };
 
 type ConfirmAction =
@@ -62,24 +61,13 @@ type ConfirmDialogState = {
 };
 
 const MAX_BANNER_FILE_SIZE = 5 * 1024 * 1024;
+const ALLOWED_BANNER_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp']);
 
 function toLocalDateTimeInput(value?: string | Date | null): string {
   const date = value ? new Date(value) : new Date();
   if (Number.isNaN(date.getTime())) return '';
   const pad = (n: number) => String(n).padStart(2, '0');
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
-}
-
-function extractBannerStoragePath(imageUrl?: string | null): string | null {
-  if (!imageUrl) return null;
-  try {
-    const storagePrefix = '/object/public/banners/';
-    const idx = imageUrl.indexOf(storagePrefix);
-    if (idx < 0) return null;
-    return decodeURIComponent(imageUrl.slice(idx + storagePrefix.length).split('?')[0]) || null;
-  } catch {
-    return null;
-  }
 }
 
 function isValidBannerLinkUrl(url: string): boolean {
@@ -139,33 +127,26 @@ export default function SettingsTab() {
   const fetchData = useCallback(async () => {
     setFetchError(null);
     try {
-      const { data: { session } } = await supabase.auth.getSession();
-      const token = session?.access_token;
-
-      const [resBanners, resPromos, resAdminsRaw, resProducts] = await Promise.all([
-        supabase
-          .from('hero_banners')
-          .select('*')
-          .order('sort_order', { ascending: true }),
-        supabase
-          .from('promo_codes')
-          .select('*')
-          .order('created_at', { ascending: false }),
-        fetch(`${API_URL}/admin/users`, {
-          headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}) },
-          signal: AbortSignal.timeout(15000),
-        }),
-        supabase
-          .from('produk')
-          .select('id, nama_produk, slug')
-          .order('nama_produk', { ascending: true }),
+      const [resBannersRaw, resPromosRaw, resAdminsRaw, resProductsRaw] = await Promise.all([
+        apiFetch('/settings/banners', { method: 'GET' }, 15000),
+        apiFetch('/settings/promos', { method: 'GET' }, 15000),
+        apiFetch('/admin/users', { method: 'GET' }, 15000),
+        apiFetch('/public/products', { method: 'GET' }, 15000),
       ]);
       const errors: string[] = [];
-      if (resBanners.error) errors.push('banner');
-      else if (resBanners.data) setBanners(resBanners.data);
+      if (resBannersRaw.ok) {
+        const json = await resBannersRaw.json().catch(() => ({}));
+        if (Array.isArray(json.data)) setBanners(json.data);
+      } else {
+        errors.push('banner');
+      }
 
-      if (resPromos.error) errors.push('promo');
-      else if (resPromos.data) setPromos(resPromos.data);
+      if (resPromosRaw.ok) {
+        const json = await resPromosRaw.json().catch(() => ({}));
+        if (Array.isArray(json.data)) setPromos(json.data);
+      } else {
+        errors.push('promo');
+      }
 
       if (resAdminsRaw.ok) {
         const adminsJson = await resAdminsRaw.json().catch(() => ({}));
@@ -174,7 +155,19 @@ export default function SettingsTab() {
         errors.push('daftar admin');
       }
 
-      if (resProducts.data) setProductList(resProducts.data);
+      if (resProductsRaw.ok) {
+        const productsJson = await resProductsRaw.json().catch(() => ({}));
+        if (Array.isArray(productsJson.data)) {
+          setProductList(
+            (productsJson.data as Array<{ id: string; nama_produk: string; slug?: string | null }>).map((p) => ({
+              id: p.id,
+              nama_produk: p.nama_produk,
+              slug: p.slug ?? null,
+            })),
+          );
+        }
+      }
+
       if (errors.length > 0) {
         setFetchError(`Sebagian data gagal dimuat (${errors.join(', ')}).`);
       }
@@ -251,8 +244,8 @@ export default function SettingsTab() {
     }
 
     if (bannerFile) {
-      if (!bannerFile.type.startsWith('image/')) {
-        toast.add({ type: 'error', title: 'File banner harus berupa gambar.' });
+      if (!ALLOWED_BANNER_TYPES.has(bannerFile.type)) {
+        toast.add({ type: 'error', title: 'Format banner harus JPG, PNG, atau WebP.' });
         return;
       }
       if (bannerFile.size > MAX_BANNER_FILE_SIZE) {
@@ -263,28 +256,23 @@ export default function SettingsTab() {
 
     let finalImageUrl = bannerForm.image_url;
     let uploadedFileName: string | null = null;
-    const previousImageUrl =
-      editingItem && 'image_url' in editingItem ? (editingItem.image_url ?? null) : null;
 
     try {
       setIsUploadingBanner(true);
       if (bannerFile) {
-        const fileExt = bannerFile.name.split('.').pop()?.toLowerCase() || 'jpg';
-        const safeExt = fileExt.replace(/[^a-z0-9]/g, '') || 'jpg';
-        const fileName = `banner-${crypto.randomUUID()}.${safeExt}`;
-        const { error: uploadError } = await supabase.storage
-          .from('banners')
-          .upload(fileName, bannerFile, {
-            cacheControl: '3600',
-            upsert: false,
-            contentType: bannerFile.type,
-          });
-        if (uploadError) throw new Error(`Gagal upload gambar: ${uploadError.message}`);
-        uploadedFileName = fileName;
-        const { data: publicUrlData } = supabase.storage
-          .from('banners')
-          .getPublicUrl(fileName);
-        finalImageUrl = publicUrlData.publicUrl;
+        const formData = new FormData();
+        formData.append('file', bannerFile);
+        const uploadRes = await apiFetch(
+          '/admin/uploads/banners',
+          { method: 'POST', body: formData },
+          30000,
+        );
+        const uploadBody = await uploadRes.json().catch(() => ({}));
+        if (!uploadRes.ok || !uploadBody?.url || !uploadBody?.filename) {
+          throw new Error(`Gagal upload gambar: ${uploadBody?.message || uploadBody?.error || uploadRes.statusText}`);
+        }
+        uploadedFileName = uploadBody.filename as string;
+        finalImageUrl = uploadBody.url as string;
       }
       const payload = {
         title: bannerForm.title,
@@ -296,34 +284,32 @@ export default function SettingsTab() {
         sort_order: sortOrder,
         is_active: bannerForm.is_active,
       };
-      const { data: { session } } = await supabase.auth.getSession();
-      const token = session?.access_token;
       if (editingItem && 'id' in editingItem && editingItem.id) {
-        const res = await fetch(`${API_URL}/settings/banners/${editingItem.id}`, {
-          method: 'PUT',
-          headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
-          body: JSON.stringify(payload),
-          signal: AbortSignal.timeout(15000),
-        });
+        const res = await apiFetch(
+          `/settings/banners/${editingItem.id}`,
+          {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload),
+          },
+          15000,
+        );
         if (!res.ok) {
           const err = await res.json().catch(() => ({}));
           throw new Error(err.error || err.message || 'Gagal update banner');
         }
-        if (uploadedFileName && previousImageUrl && previousImageUrl !== finalImageUrl) {
-          const oldPath = extractBannerStoragePath(previousImageUrl);
-          if (oldPath) {
-            try { await supabase.storage.from('banners').remove([oldPath]); } catch {}
-          }
-        }
         toast.add({ type: 'success', title: 'Banner berhasil diperbarui!' });
       } else {
         if (!finalImageUrl) throw new Error('Gambar banner wajib diisi!');
-        const res = await fetch(`${API_URL}/settings/banners`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
-          body: JSON.stringify(payload),
-          signal: AbortSignal.timeout(15000),
-        });
+        const res = await apiFetch(
+          '/settings/banners',
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload),
+          },
+          15000,
+        );
         if (!res.ok) {
           const err = await res.json().catch(() => ({}));
           throw new Error(err.error || err.message || 'Gagal menyimpan banner');
@@ -334,7 +320,13 @@ export default function SettingsTab() {
       await fetchData();
     } catch (error) {
       if (uploadedFileName) {
-        try { await supabase.storage.from('banners').remove([uploadedFileName]); } catch {}
+        try {
+          await apiFetch(`/admin/uploads/banners/${encodeURIComponent(uploadedFileName)}`, {
+            method: 'DELETE',
+          });
+        } catch {
+          // Best-effort cleanup
+        }
       }
       toast.add({ type: 'error', title: error instanceof Error
           ? error.message
@@ -350,28 +342,21 @@ export default function SettingsTab() {
 
   const executeDeleteBanner = async (id: string) => {
     try {
-      const bannerToDelete = banners.find((b) => b.id === id);
-      const { data: { session } } = await supabase.auth.getSession();
-      const token = session?.access_token;
-      const res = await fetch(`${API_URL}/settings/banners/${id}`, {
-        method: 'DELETE',
-        headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}) },
-        signal: AbortSignal.timeout(15000),
-      });
+      const res = await apiFetch(`/settings/banners/${id}`, { method: 'DELETE' }, 15000);
       if (!res.ok) {
         const err = await res.json().catch(() => ({}));
         throw new Error(err.error || err.message || 'Gagal menghapus banner dari backend');
       }
-      const fileName = extractBannerStoragePath(bannerToDelete?.image_url);
-      if (fileName) {
-        try {
-          await supabase.storage.from('banners').remove([fileName]);
-        } catch {}
-      }
       toast.add({ type: 'success', title: 'Banner berhasil dihapus!' });
       await fetchData();
-    } catch {
-      toast.add({ type: 'error', title: 'Terjadi kesalahan saat menghapus banner.' });
+    } catch (error: unknown) {
+      toast.add({
+        type: 'error',
+        title:
+          error instanceof Error
+            ? error.message
+            : 'Terjadi kesalahan saat menghapus banner.',
+      });
     }
   };
 
@@ -401,7 +386,10 @@ export default function SettingsTab() {
       return;
     }
 
-    const maxDiscount = promoForm.max_discount !== '' ? Number(promoForm.max_discount) : null;
+    const maxDiscount =
+      promoForm.discount_type === 'percentage' && promoForm.max_discount !== ''
+        ? Number(promoForm.max_discount)
+        : null;
     if (maxDiscount !== null && (!Number.isFinite(maxDiscount) || maxDiscount <= 0)) {
       toast.add({ type: 'error', title: 'Maksimal diskon harus lebih dari 0.' });
       return;
@@ -444,15 +432,16 @@ export default function SettingsTab() {
     };
     setSavingPromo(true);
     try {
-      const { data: { session } } = await supabase.auth.getSession();
-      const token = session?.access_token;
       if (editingItem && 'id' in editingItem && editingItem.id) {
-        const res = await fetch(`${API_URL}/settings/promos/${editingItem.id}`, {
-          method: 'PUT',
-          headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
-          body: JSON.stringify(payload),
-          signal: AbortSignal.timeout(15000),
-        });
+        const res = await apiFetch(
+          `/settings/promos/${editingItem.id}`,
+          {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload),
+          },
+          15000,
+        );
         if (!res.ok) {
           const err = await res.json().catch(() => ({}));
           const errMsg = err.error || err.message || `Status ${res.status}`;
@@ -461,12 +450,15 @@ export default function SettingsTab() {
         }
         toast.add({ type: 'success', title: 'Kode promo berhasil diperbarui!' });
       } else {
-        const res = await fetch(`${API_URL}/settings/promos`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
-          body: JSON.stringify(payload),
-          signal: AbortSignal.timeout(15000),
-        });
+        const res = await apiFetch(
+          '/settings/promos',
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload),
+          },
+          15000,
+        );
         if (!res.ok) {
           const err = await res.json().catch(() => ({}));
           const errMsg = err.error || err.message || `Status ${res.status}`;
@@ -490,13 +482,7 @@ export default function SettingsTab() {
 
   const executeDeletePromo = async (id: string) => {
     try {
-      const { data: { session } } = await supabase.auth.getSession();
-      const token = session?.access_token;
-      const res = await fetch(`${API_URL}/settings/promos/${id}`, {
-        method: 'DELETE',
-        headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}) },
-        signal: AbortSignal.timeout(15000),
-      });
+      const res = await apiFetch(`/settings/promos/${id}`, { method: 'DELETE' }, 15000);
       if (!res.ok) {
         const err = await res.json().catch(() => ({}));
         const errMsg = err.error || err.message || `Status ${res.status}`;
@@ -523,17 +509,15 @@ export default function SettingsTab() {
     if (editingItem && 'id_user' in editingItem && editingItem.id_user) {
       try {
         setSavingAdmin(true);
-        const { data: { session } } = await supabase.auth.getSession();
-        const token = session?.access_token;
-        const res = await fetch(`${API_URL}/admin/users/${editingItem.id_user}/name`, {
-          method: 'PATCH',
-          headers: {
-            'Content-Type': 'application/json',
-            ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        const res = await apiFetch(
+          `/admin/users/${editingItem.id_user}/name`,
+          {
+            method: 'PATCH',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ nama_user: namaUser }),
           },
-          body: JSON.stringify({ nama_user: namaUser }),
-          signal: AbortSignal.timeout(15000),
-        });
+          15000,
+        );
         if (!res.ok) {
           const err = await res.json().catch(() => ({}));
           const errMsg = err.error || err.message || `Status ${res.status}`;
@@ -552,23 +536,15 @@ export default function SettingsTab() {
     }
     try {
       setSavingAdmin(true);
-      const { data: sessionData, error: sessionError } = await supabase.auth.getSession();
-      if (sessionError) {
-        return toast.add({ type: 'error', title: `Gagal mengambil sesi login: ${sessionError.message}` });
-      }
-      const accessToken = sessionData.session?.access_token;
-      if (!accessToken) {
-        return toast.add({ type: 'error', title: 'Sesi login tidak ditemukan. Silakan login ulang.' });
-      }
-      const response = await fetch(`${API_URL}/admin/users`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${accessToken}`,
+      const response = await apiFetch(
+        '/admin/users',
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ name: namaUser, email }),
         },
-        body: JSON.stringify({ name: namaUser, email }),
-        signal: AbortSignal.timeout(20000),
-      });
+        20000,
+      );
       let result: AdminApiResult | null = null;
       try {
         result = await response.json();
@@ -576,19 +552,32 @@ export default function SettingsTab() {
         result = null;
       }
       if (!response.ok) {
-        if (result?.alreadyAdmin) {
-          toast.add({ type: 'error', title: 'Email tersebut sudah terdaftar sebagai admin.' });
-        } else {
-          toast.add({ type: 'error', title: result?.error ??
+        toast.add({
+          type: 'error',
+          title:
+            result?.error ??
             result?.message ??
-            `Gagal menambahkan admin. Status: ${response.status}` });
-        }
+            `Gagal menambahkan admin. Status: ${response.status}`,
+        });
         return;
       }
       if (result?.promoted) {
         toast.add({ type: 'success', title: 'User berhasil diubah menjadi admin.' });
       } else if (result?.created) {
-        toast.add({ type: 'success', title: 'Admin berhasil dibuat. Email undangan telah dikirim.' });
+        if (result.inviteUrl && typeof navigator !== 'undefined' && navigator.clipboard) {
+          navigator.clipboard.writeText(result.inviteUrl).catch(() => {});
+          toast.add({
+            type: 'success',
+            title: 'Admin berhasil diundang! Link undangan disalin ke clipboard.',
+            description: result.inviteUrl,
+          });
+        } else {
+          toast.add({
+            type: 'success',
+            title: 'Admin berhasil dibuat. Link undangan telah dikirim (cek Mailpit / log backend).',
+            description: result.inviteUrl,
+          });
+        }
       } else {
         toast.add({ type: 'success', title: result?.message || 'Admin berhasil diproses.' });
       }
@@ -609,17 +598,15 @@ export default function SettingsTab() {
 
   const executeDemoteAdmin = async (id: string) => {
     try {
-      const { data: { session } } = await supabase.auth.getSession();
-      const token = session?.access_token;
-      const res = await fetch(`${API_URL}/admin/users/${id}/role`, {
-        method: 'PATCH',
-        headers: {
-          'Content-Type': 'application/json',
-          ...(token ? { Authorization: `Bearer ${token}` } : {})
+      const res = await apiFetch(
+        `/admin/users/${id}/role`,
+        {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ role: 'user' }),
         },
-        body: JSON.stringify({ role: 'user' }),
-        signal: AbortSignal.timeout(15000),
-      });
+        15000,
+      );
       if (!res.ok) {
         const err = await res.json().catch(() => ({}));
         const errMsg = err.error || err.message || `Status ${res.status}`;
@@ -675,11 +662,12 @@ export default function SettingsTab() {
       });
     } else if (type === 'promo') {
       const promo = item as Partial<PromoCode> | null;
+      const discountType = promo?.discount_type || 'nominal';
       setPromoForm({
         code: promo?.code || '',
-        discount_type: promo?.discount_type || 'nominal',
+        discount_type: discountType,
         discount_value: promo?.discount_value || 0,
-        max_discount: promo?.max_discount?.toString() || '',
+        max_discount: discountType === 'percentage' ? promo?.max_discount?.toString() || '' : '',
         min_order_value: promo?.min_order_value?.toString() || '',
         start_date: promo?.start_date
           ? toLocalDateTimeInput(promo.start_date)
@@ -903,8 +891,9 @@ export default function SettingsTab() {
             ) : (
               promos.map((p) => {
                 const now = new Date();
+                const isScheduled = p.start_date ? new Date(p.start_date) > now : false;
                 const isExpired = p.end_date ? new Date(p.end_date) < now : false;
-                const isFullyUsed = p.usage_limit !== null && (p.used_count || 0) >= (p.usage_limit || 0);
+                const isFullyUsed = p.usage_limit != null && (p.used_count || 0) >= p.usage_limit;
                 return (
                   <div
                     key={p.id}
@@ -939,6 +928,13 @@ export default function SettingsTab() {
                             return (
                               <span className="text-[10px] font-bold px-2 py-0.5 rounded-full uppercase bg-orange-100 text-orange-700">
                                 Habis
+                              </span>
+                            );
+                          }
+                          if (isScheduled) {
+                            return (
+                              <span className="text-[10px] font-bold px-2 py-0.5 rounded-full uppercase bg-blue-100 text-blue-700">
+                                Terjadwal
                               </span>
                             );
                           }
@@ -1157,8 +1153,8 @@ export default function SettingsTab() {
                     onChange={(e) => {
                       const file = e.target.files?.[0];
                       if (!file) return;
-                      if (!file.type.startsWith('image/')) {
-                        toast.add({ type: 'error', title: 'File banner harus berupa gambar.' });
+                      if (!ALLOWED_BANNER_TYPES.has(file.type)) {
+                        toast.add({ type: 'error', title: 'Format banner harus JPG, PNG, atau WebP.' });
                         e.target.value = '';
                         return;
                       }
@@ -1289,7 +1285,14 @@ export default function SettingsTab() {
                     <label className="text-xs font-bold text-gray-700">Tipe Diskon</label>
                     <select
                       value={promoForm.discount_type}
-                      onChange={(e) => setPromoForm({ ...promoForm, discount_type: e.target.value })}
+                      onChange={(e) => {
+                        const nextType = e.target.value;
+                        setPromoForm({
+                          ...promoForm,
+                          discount_type: nextType,
+                          max_discount: nextType === 'nominal' ? '' : promoForm.max_discount,
+                        });
+                      }}
                       className="w-full mt-1 p-2.5 border rounded-xl text-sm"
                     >
                       <option value="nominal">Nominal (Rp)</option>
@@ -1326,10 +1329,11 @@ export default function SettingsTab() {
                     <input
                       type="number"
                       min="1"
-                      value={promoForm.max_discount}
+                      disabled={promoForm.discount_type === 'nominal'}
+                      value={promoForm.discount_type === 'nominal' ? '' : promoForm.max_discount}
                       onChange={(e) => setPromoForm({ ...promoForm, max_discount: e.target.value })}
-                      className="w-full mt-1 p-2.5 border rounded-xl text-sm"
-                      placeholder="Opsional"
+                      className="w-full mt-1 p-2.5 border rounded-xl text-sm disabled:bg-gray-100 disabled:text-gray-400 disabled:cursor-not-allowed"
+                      placeholder={promoForm.discount_type === 'nominal' ? 'Khusus diskon %' : 'Opsional'}
                     />
                   </div>
                 </div>
@@ -1426,8 +1430,8 @@ export default function SettingsTab() {
                   />
                   {editingItem && (
                     <p className="text-[11px] text-gray-400 mt-1">
-                      Email login tidak diubah dari menu ini agar akun Supabase
-                      Auth dan profile tetap sinkron.
+                      Email login tidak diubah dari menu ini agar identitas akun
+                      dan riwayat audit tetap konsisten.
                     </p>
                   )}
                 </div>

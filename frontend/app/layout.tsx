@@ -1,5 +1,5 @@
 import type { Metadata } from 'next';
-import { Inter } from 'next/font/google';
+import '@fontsource-variable/inter';
 import './globals.css';
 
 import BackToTop from '@/components/layout/BackToTop';
@@ -12,17 +12,24 @@ import { CartModalProvider } from '@/components/ui/AddToCartModal';
 import { Toaster } from '@/components/ui/toast';
 import { STORE_DESCRIPTION, STORE_DOMAIN, STORE_NAME } from '@/lib/store-defaults';
 import { JsonLd, buildRootGraph } from '@/components/seo/StructuredData';
-import { cn } from '@/lib/utils';
-
-const inter = Inter({ subsets: ['latin'], variable: '--font-inter', display: 'swap' });
 
 export const metadata: Metadata = {
-  metadataBase: new URL(
-    process.env.NODE_ENV === 'production' ? STORE_DOMAIN : 'http://localhost:3000'
-  ),
+  metadataBase: new URL(STORE_DOMAIN),
   title: { default: STORE_NAME, template: '%s | ' + STORE_NAME },
   description: STORE_DESCRIPTION,
-  keywords: [STORE_NAME, 'kue kering', 'cookies', 'kue kering Balikpapan', 'hampers kue', 'nastar', 'kastengel', 'putri salju', 'toko kue online', 'kue kering premium', 'UMKM Balikpapan'],
+  keywords: [
+    STORE_NAME,
+    'kue kering',
+    'cookies',
+    'kue kering Balikpapan',
+    'hampers kue',
+    'nastar',
+    'kastengel',
+    'putri salju',
+    'toko kue online',
+    'kue kering premium',
+    'UMKM Balikpapan',
+  ],
   manifest: '/manifest.webmanifest',
   alternates: {
     types: {
@@ -47,14 +54,16 @@ export const metadata: Metadata = {
 
 export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
   return (
-    <html
-      lang="id"
-      suppressHydrationWarning
-      className={cn('font-sans', inter.variable)}
-    >
-      <body className="font-sans font-normal text-gray-800 antialiased overflow-y-scroll" suppressHydrationWarning>
+    <html lang="id" suppressHydrationWarning className="font-sans">
+      <body
+        className="font-sans font-normal text-gray-800 antialiased overflow-y-scroll"
+        suppressHydrationWarning
+      >
         <JsonLd data={buildRootGraph()} />
-        <a href="#main-content" className="sr-only focus:not-sr-only focus:absolute focus:top-4 focus:left-4 focus:z-50 focus:bg-white focus:px-4 focus:py-2 focus:rounded-lg focus:shadow-lg focus:text-black">
+        <a
+          href="#main-content"
+          className="sr-only focus:not-sr-only focus:absolute focus:top-4 focus:left-4 focus:z-50 focus:bg-white focus:px-4 focus:py-2 focus:rounded-lg focus:shadow-lg focus:text-black"
+        >
           Langsung ke konten utama
         </a>
         <QueryProvider>

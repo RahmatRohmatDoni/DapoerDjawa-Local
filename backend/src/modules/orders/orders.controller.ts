@@ -1,5 +1,17 @@
-import { BadRequestException, Body, Controller, Param, ParseUUIDPipe, Patch, Post, Query, Get, UseGuards } from '@nestjs/common';
-
+import {
+  BadRequestException,
+  Body,
+  Controller,
+  Get,
+  HttpCode,
+  HttpStatus,
+  Param,
+  ParseUUIDPipe,
+  Patch,
+  Post,
+  Query,
+  UseGuards,
+} from '@nestjs/common';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
 import { AuthGuard } from '../../common/guards/auth.guard';
 import { CurrentUserPayload } from '../../types';
@@ -12,23 +24,34 @@ import { OrdersService } from './orders.service';
 export class OrdersController {
   constructor(private readonly ordersService: OrdersService) {}
 
-  @Get('validate-promo')
-  async validatePromo(
-    @Query('code') code: string,
-    @Query('subtotal') subtotal: string,
-  ) {
-    const trimmedCode = typeof code === 'string' ? code.trim() : '';
-    if (!trimmedCode) throw new BadRequestException('Kode promo harus diisi.');
-    if (trimmedCode.length > 50) throw new BadRequestException('Kode promo maksimal 50 karakter.');
+  @Get()
+  async getUserOrders(@CurrentUser() user: CurrentUserPayload) {
+    return this.ordersService.getUserOrders(user.id);
+  }
 
-    const numSubtotal = Number(subtotal);
-    if (!Number.isFinite(numSubtotal) || numSubtotal <= 0) {
-      throw new BadRequestException('Subtotal harus lebih dari 0');
+  @Get('validate-promo')
+  async validatePromo(@Query('code') code: string, @Query('subtotal') subtotal: string) {
+    const cleanCode = (code || '').trim();
+    const numericSubtotal = Number(subtotal);
+    if (!cleanCode || cleanCode.length > 50) {
+      throw new BadRequestException('Kode promo tidak valid');
     }
-    return this.ordersService.validatePromo(trimmedCode, numSubtotal);
+    if (!Number.isFinite(numericSubtotal) || numericSubtotal <= 0) {
+      throw new BadRequestException('Subtotal tidak valid');
+    }
+    return this.ordersService.validatePromo(cleanCode, numericSubtotal);
+  }
+
+  @Get(':id')
+  async getUserOrderById(
+    @Param('id', ParseUUIDPipe) orderId: string,
+    @CurrentUser() user: CurrentUserPayload,
+  ) {
+    return this.ordersService.getUserOrderById(orderId, user.id);
   }
 
   @Post('checkout')
+  @HttpCode(HttpStatus.CREATED)
   async checkout(@Body() dto: CheckoutDto, @CurrentUser() user: CurrentUserPayload) {
     return this.ordersService.checkout(user.id, dto.promoCode);
   }
@@ -47,6 +70,6 @@ export class OrdersController {
     @Param('id', ParseUUIDPipe) orderId: string,
     @CurrentUser() user: CurrentUserPayload,
   ) {
-    return this.ordersService.cancelOrderByCustomer(orderId, user.id);
+    return this.ordersService.cancelOrder(orderId, user.id);
   }
 }

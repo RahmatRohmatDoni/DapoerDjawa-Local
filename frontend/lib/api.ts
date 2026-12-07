@@ -1,6 +1,8 @@
-const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3001';
+export const API_URL = (process.env.NEXT_PUBLIC_API_URL || '/api/backend').replace(/\/+$/, '');
 
-export { API_URL };
+export const SERVER_API_URL = (
+  process.env.BACKEND_INTERNAL_URL || 'http://127.0.0.1:3001'
+).replace(/\/+$/, '');
 
 /**
  * Fetch wrapper with request timeout that composes cleanly with an optional external AbortSignal.
@@ -27,13 +29,70 @@ export async function fetchWithTimeout(
   }, timeoutMs);
 
   try {
-    return await fetch(input, { ...init, signal: controller.signal });
+    return await fetch(input, {
+      credentials: 'include',
+      ...init,
+      signal: controller.signal,
+    });
   } finally {
     clearTimeout(timer);
     if (externalSignal) {
       externalSignal.removeEventListener('abort', onExternalAbort);
     }
   }
+}
+
+let refreshPromise: Promise<boolean> | null = null;
+
+export async function attemptSessionRefresh(): Promise<boolean> {
+  if (typeof window === 'undefined') return false;
+  if (!refreshPromise) {
+    refreshPromise = fetchWithTimeout(
+      `${API_URL}/auth/refresh`,
+      {
+        method: 'POST',
+        credentials: 'include',
+      },
+      10000,
+    )
+      .then((res) => res.ok)
+      .catch(() => false)
+      .finally(() => {
+        refreshPromise = null;
+      });
+  }
+  return refreshPromise;
+}
+
+const SKIP_REFRESH_PATHS = ['/auth/login', '/auth/register', '/auth/verify-otp', '/auth/refresh'];
+
+/**
+ * Same-origin authenticated API fetch with HttpOnly cookies and automatic single-flight token refresh on 401.
+ */
+export async function apiFetch(
+  path: string,
+  init: RequestInit = {},
+  timeoutMs = 15000,
+): Promise<Response> {
+  const normalizedPath = path.startsWith('http')
+    ? path
+    : `${API_URL}${path.startsWith('/') ? path : `/${path}`}`;
+
+  const res = await fetchWithTimeout(normalizedPath, { credentials: 'include', ...init }, timeoutMs);
+
+  if (
+    res.status === 401 &&
+    typeof window !== 'undefined' &&
+    !SKIP_REFRESH_PATHS.some((p) => normalizedPath.includes(p))
+  ) {
+    const refreshed = await attemptSessionRefresh();
+    if (refreshed) {
+      return fetchWithTimeout(normalizedPath, { credentials: 'include', ...init }, timeoutMs);
+    }
+    window.dispatchEvent(new Event('dd-auth-expired'));
+  }
+
+  return res;
 }
 
 /** Parse a Response body as JSON without throwing on non-JSON / empty error responses. */

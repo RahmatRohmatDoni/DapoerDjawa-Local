@@ -1,5 +1,5 @@
 import { Transform } from 'class-transformer';
-import { IsBoolean, IsInt, IsNotEmpty, IsOptional, IsString, Matches, MaxLength, Min, ValidateIf } from 'class-validator';
+import { IsBoolean, IsInt, IsNotEmpty, IsOptional, IsString, Matches, Max, MaxLength, Min, ValidateIf } from 'class-validator';
 
 export class CreateBannerDto {
   @Transform(({ value }) => (typeof value === 'string' ? value.trim() : value))
@@ -11,38 +11,39 @@ export class CreateBannerDto {
   @IsOptional()
   @IsString()
   @MaxLength(300)
-  subtitle?: string;
+  subtitle?: string | null;
 
   @IsOptional()
   @IsString()
   @MaxLength(50)
-  promo_code?: string;
+  promo_code?: string | null;
 
   @IsOptional()
   @IsString()
   @MaxLength(100)
-  cta_text?: string;
+  cta_text?: string | null;
 
   @Transform(({ value }) => (typeof value === 'string' ? value.trim() : value))
   @IsString()
   @IsNotEmpty({ message: 'URL gambar banner wajib diisi.' })
   @MaxLength(500)
-  @Matches(/^https?:\/\//i, { message: 'URL gambar banner harus menggunakan protokol http:// atau https://.' })
+  @Matches(/^(\/uploads\/|https?:\/\/)/i, { message: 'URL gambar banner harus berupa path /uploads/ atau protokol http(s)://.' })
   image_url!: string;
 
   @IsOptional()
   @ValidateIf((_o, v) => v !== null && v !== undefined && v !== '')
   @IsString()
   @MaxLength(500)
-  @Matches(/^(\/(?!\/)|https?:\/\/)/i, { message: 'link_url harus berupa path relatif (/) atau URL http(s)://.' })
-  link_url?: string;
+  @Matches(/^(?:\/(?![/\\])[^\x00-\x1f\x7f]*|https?:\/\/[^\x00-\x1f\x7f]+)$/i, { message: 'link_url harus berupa path relatif (/) atau URL http(s)://.' })
+  link_url?: string | null;
 
-  @IsOptional()
+  @ValidateIf((_o, v) => v !== undefined)
   @IsBoolean()
   is_active?: boolean;
 
-  @IsOptional()
+  @ValidateIf((_o, v) => v !== undefined)
   @IsInt({ message: 'sort_order harus berupa bilangan bulat.' })
   @Min(0, { message: 'sort_order tidak boleh negatif.' })
+  @Max(100_000, { message: 'sort_order maksimal 100.000.' })
   sort_order?: number;
 }

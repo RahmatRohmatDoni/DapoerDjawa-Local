@@ -66,29 +66,3 @@ export interface BiteshipWebhookPayload {
     waybill_id?: string;
   };
 }
-
-/** Shape of order row with joined order_items(qty) from Supabase */
-export interface OrderRow {
-  id: string;
-  invoice_number: string | null;
-  user_id: string | null;
-  status: string | null;
-  subtotal: number | string | null;
-  discount: number | string | null;
-  shipping_cost: number | string | null;
-  grand_total: number | string | null;
-  shipping_courier: string | null;
-  shipping_address: string | null;
-  customer_name: string | null;
-  customer_phone: string | null;
-  shipping_city: string | null;
-  shipping_postal_code: string | null;
-  biteship_order_id: string | null;
-  shipment_requested_at: string | null;
-  total_weight: number | null;
-  total_length: number | null;
-  total_width: number | null;
-  total_height: number | null;
-  shipping_area_id: string | null;
-  promo_code?: string | null;
-}

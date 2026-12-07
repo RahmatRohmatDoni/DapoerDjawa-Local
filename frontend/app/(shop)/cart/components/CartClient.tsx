@@ -1,12 +1,12 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { History, X } from 'lucide-react';
 
-import { supabase } from '@/lib/supabase';
-import { API_URL, fetchWithTimeout, safeJson } from '@/lib/api';
+import { useAuth } from '@/lib/auth-context';
+import { apiFetch, safeJson } from '@/lib/api';
 import { toast } from '@/components/ui/toast';
 import { useConfirm } from '@/components/ui/ConfirmDialog';
 import Breadcrumbs from '@/components/ui/Breadcrumbs';
@@ -21,41 +21,42 @@ type CartDatabaseItem = {
   id: string;
   qty: number;
   variant_id: string | null;
-  produk_varian: { price: number; ukuran: string | null; img: string | null; produk: { nama_produk: string; deskripsi: string | null } | null } | null;
+  produk_varian: {
+    price: number;
+    ukuran: string | null;
+    img: string | null;
+    stok?: number | null;
+    produk: { nama_produk: string; deskripsi?: string | null } | null;
+  } | null;
+};
+
+type PublicBannerItem = {
+  id: string;
+  image_url: string;
+  title?: string | null;
+  subtitle?: string | null;
+  promo_code?: string | null;
+  cta_text?: string | null;
+  link_url?: string | null;
 };
 
 export default function CartClient() {
   const router = useRouter();
   const queryClient = useQueryClient();
   const confirm = useConfirm();
-  const [userId, setUserId] = useState<string | null>(null);
-  const [showLoginDialog, setShowLoginDialog] = useState(false);
-
-  useEffect(() => {
-    supabase.auth.getSession().then(({ data: { session } }) => {
-      setUserId(session?.user?.id || null);
-      setShowLoginDialog(!session?.user);
-    });
-
-    const { data: { subscription } } = supabase.auth.onAuthStateChange((_, session) => {
-      setUserId(session?.user?.id || null);
-      setShowLoginDialog(!session?.user);
-    });
-
-    return () => subscription.unsubscribe();
-  }, []);
+  const { user, loading: authLoading } = useAuth();
+  const userId = user?.id ?? null;
+  const [loginDialogDismissed, setLoginDialogDismissed] = useState(false);
+  const showLoginDialog = !authLoading && !userId && !loginDialogDismissed;
 
   const { data: cartItems = [], isLoading: isCartLoading, isError: isCartError, error: cartError, refetch: refetchCart } = useQuery<CartItem[]>({
     queryKey: ['cart', userId],
     queryFn: async () => {
       if (!userId) return [];
-      const { data, error } = await supabase
-        .from('cart_items')
-        .select(`id, qty, variant_id, produk_varian (price, ukuran, img, foto_2, stok, produk (nama_produk, deskripsi))`)
-        .eq('user_id', userId);
-
-      if (error) throw error;
-      return ((data as unknown as CartDatabaseItem[]) ?? []).map((item) => {
+      const res = await apiFetch('/cart', { method: 'GET' });
+      const result = await safeJson<{ data?: CartDatabaseItem[]; error?: string; message?: string }>(res);
+      if (!res.ok) throw new Error(result.error || result.message || 'Gagal memuat keranjang.');
+      return (result.data ?? []).map((item) => {
         const variant = item.produk_varian;
         return {
           id: item.id,
@@ -65,7 +66,7 @@ export default function CartClient() {
           img: variant?.img || '/placeholder.png',
           price: Number(variant?.price ?? 0),
           qty: Number(item.qty ?? 1),
-          stok: Number((variant as Record<string, unknown>)?.stok ?? 99),
+          stok: Number(variant?.stok ?? 99),
         };
       });
     },
@@ -75,45 +76,86 @@ export default function CartClient() {
   const { data: bannersData = [], isLoading: isBannerLoading } = useQuery<Banner[]>({
     queryKey: ['hero-banners'],
     queryFn: async () => {
-      const { data, error } = await supabase.from('hero_banners').select('id, image_url, title, subtitle, promo_code, cta_text, link_url, is_active, sort_order').eq('is_active', true).order('sort_order', { ascending: true });
-      if (error) return toast.add({ type: 'error', title: 'Gagal Memuat Banner', description: 'Banner promosi gagal dimuat.' }), [];
-      return data.map((item) => ({ id: item.id, img: item.image_url, alt: item.title || 'Promo', link: item.link_url || '#', title: item.title || null, subtitle: item.subtitle || null, promoCode: item.promo_code || null, ctaText: item.cta_text || null }));
+      const res = await apiFetch('/public/banners', { method: 'GET' });
+      if (!res.ok) {
+        toast.add({ type: 'error', title: 'Gagal Memuat Banner', description: 'Banner promosi gagal dimuat.' });
+        return [];
+      }
+      const result = await safeJson<{ data?: PublicBannerItem[] }>(res);
+      return (result.data ?? []).map((item) => ({
+        id: item.id,
+        img: item.image_url,
+        alt: item.title || 'Promo',
+        link: item.link_url || '#',
+        title: item.title || null,
+        subtitle: item.subtitle || null,
+        promoCode: item.promo_code || null,
+        ctaText: item.cta_text || null,
+      }));
     },
     staleTime: 300000,
   });
 
+  const isCartBusy = authLoading || isCartLoading;
+
   const updateQtyMutation = useMutation({
-    mutationFn: async ({ id, delta }: { id: string; delta: number }) => {
-      const item = cartItems.find((c) => c.id === id);
-      if (!item || item.qty + delta < 1) return;
-      if (delta > 0 && item.qty + delta > item.stok) return;
-      const { error } = await supabase.from('cart_items').update({ qty: item.qty + delta }).eq('id', id).eq('user_id', userId);
-      if (error) throw error;
+    mutationKey: ['updateCartQty', userId],
+    scope: { id: 'cart-qty' },
+    mutationFn: async ({ id, nextQty }: { id: string; nextQty: number }) => {
+      const res = await apiFetch(`/cart/items/${id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ qty: nextQty }),
+      });
+      if (!res.ok) {
+        const result = await safeJson<{ error?: string; message?: string }>(res);
+        throw new Error(result.error || result.message || 'Gagal mengubah jumlah.');
+      }
     },
-    onMutate: async ({ id, delta }) => {
-      await queryClient.cancelQueries({ queryKey: ['cart', userId] });
+    onMutate: async ({ id, nextQty }) => {
       const previousCart = queryClient.getQueryData<CartItem[]>(['cart', userId]);
       queryClient.setQueryData<CartItem[]>(['cart', userId], (old = []) =>
         old.map((item) => {
           if (item.id !== id) return item;
-          const newQty = item.qty + delta;
-          if (newQty < 1 || newQty > item.stok) return item;
-          return { ...item, qty: newQty };
+          if (nextQty < 1 || nextQty > item.stok) return item;
+          return { ...item, qty: nextQty };
         })
       );
+      await queryClient.cancelQueries({ queryKey: ['cart', userId] });
       return { previousCart };
     },
-    onError: (_, __, context) => {
+    onError: (error: Error, _variables, context) => {
       if (context?.previousCart) queryClient.setQueryData(['cart', userId], context.previousCart);
-      toast.add({ type: 'error', title: 'Gagal Mengubah Jumlah', description: 'Pastikan koneksi internet stabil.' });
+      const description =
+        error.name === 'TimeoutError'
+          ? 'Permintaan melebihi batas waktu. Periksa koneksi Anda dan coba lagi.'
+          : error.message || 'Gagal mengubah jumlah produk.';
+      toast.add({ type: 'error', title: 'Gagal Mengubah Jumlah', description });
     },
-    onSettled: () => { queryClient.invalidateQueries({ queryKey: ['cart', userId] }); queryClient.invalidateQueries({ queryKey: ['cartCount'] }); },
+    onSettled: () => {
+      if (queryClient.isMutating({ mutationKey: ['updateCartQty', userId] }) <= 1) {
+        queryClient.invalidateQueries({ queryKey: ['cart', userId] });
+        queryClient.invalidateQueries({ queryKey: ['cartCount'] });
+      }
+    },
   });
+
+  const handleUpdateQty = (id: string, delta: number) => {
+    const latestCart = queryClient.getQueryData<CartItem[]>(['cart', userId]) ?? cartItems;
+    const item = latestCart.find((c) => c.id === id);
+    if (!item) return;
+    const nextQty = item.qty + delta;
+    if (nextQty < 1 || nextQty > item.stok) return;
+    updateQtyMutation.mutate({ id, nextQty });
+  };
 
   const removeItemMutation = useMutation({
     mutationFn: async (id: string) => {
-      const { error } = await supabase.from('cart_items').delete().eq('id', id).eq('user_id', userId);
-      if (error) throw error;
+      const res = await apiFetch(`/cart/items/${id}`, { method: 'DELETE' });
+      if (!res.ok) {
+        const result = await safeJson<{ error?: string; message?: string }>(res);
+        throw new Error(result.error || result.message || 'Gagal menghapus produk');
+      }
     },
     onSuccess: () => (queryClient.invalidateQueries({ queryKey: ['cart', userId] }), queryClient.invalidateQueries({ queryKey: ['cartCount'] }), toast.add({ type: 'success', title: 'Produk Dihapus' })),
     onError: () => toast.add({ type: 'error', title: 'Gagal Menghapus Produk' }),
@@ -121,8 +163,11 @@ export default function CartClient() {
 
   const clearCartMutation = useMutation({
     mutationFn: async () => {
-      const { error } = await supabase.from('cart_items').delete().eq('user_id', userId);
-      if (error) throw error;
+      const res = await apiFetch('/cart', { method: 'DELETE' });
+      if (!res.ok) {
+        const result = await safeJson<{ error?: string; message?: string }>(res);
+        throw new Error(result.error || result.message || 'Gagal mengosongkan keranjang');
+      }
     },
     onSuccess: () => (queryClient.invalidateQueries({ queryKey: ['cart', userId] }), queryClient.invalidateQueries({ queryKey: ['cartCount'] }), toast.add({ type: 'success', title: 'Keranjang Dikosongkan' })),
     onError: () => toast.add({ type: 'error', title: 'Gagal Mengosongkan Keranjang', description: 'Silakan coba lagi.' }),
@@ -134,18 +179,12 @@ export default function CartClient() {
   const checkoutMutation = useMutation({
     mutationFn: async ({ promoCode }: { discountAmount: number; promoCode: string | null }) => {
       if (!userId) throw new Error('User belum login.');
-      const sessionData = await supabase.auth.getSession();
-      const token = sessionData.data.session?.access_token;
-      if (!token) throw new Error('Akses tidak sah. Silakan login kembali.');
 
-      const response = await fetchWithTimeout(
-        `${API_URL}/orders/checkout`,
+      const response = await apiFetch(
+        '/orders/checkout',
         {
           method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${token}`,
-          },
+          headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ promoCode: promoCode || undefined }),
         },
         15000,
@@ -204,11 +243,11 @@ export default function CartClient() {
         <div className="flex w-full flex-col gap-6 lg:w-2/3">
           <CartList
             items={cartItems}
-            isLoading={isCartLoading}
+            isLoading={isCartBusy}
             isError={isCartError}
             errorMessage={cartError instanceof Error ? cartError.message : undefined}
             onRetry={() => void refetchCart()}
-            onUpdateQty={(id, delta) => updateQtyMutation.mutate({ id, delta })}
+            onUpdateQty={handleUpdateQty}
             onRemoveItem={async (id) => {
               const item = cartItems.find((c) => c.id === id);
               const confirmed = await confirm({
@@ -220,7 +259,7 @@ export default function CartClient() {
               if (confirmed) removeItemMutation.mutate(id);
             }}
           />
-          {!isCartLoading && cartItems.length > 0 && (
+          {!isCartBusy && cartItems.length > 0 && (
             <CartBundlingSuggestion cartProductNames={cartProductNames} userId={userId} />
           )}
           {!isBannerLoading && bannersData.length > 0 && <div className="w-full overflow-hidden rounded-2xl shadow-sm"><HeroCarousel banners={bannersData} compact /></div>}
@@ -229,7 +268,7 @@ export default function CartClient() {
           <CartSummary
             subtotal={subtotal}
             cartCount={cartItems.length}
-            isCartLoading={isCartLoading}
+            isCartLoading={isCartBusy}
             onCheckout={(d, p) => {
               if (checkoutMutation.isPending) return;
               checkoutMutation.mutate({ discountAmount: d, promoCode: p });
@@ -239,7 +278,7 @@ export default function CartClient() {
         </div>
       </div>
 
-      <Dialog open={showLoginDialog} onOpenChange={setShowLoginDialog}>
+      <Dialog open={showLoginDialog} onOpenChange={(open) => { if (!open) setLoginDialogDismissed(true); }}>
         <DialogContent className="sm:max-w-md w-[90vw] mx-auto rounded-2xl">
           <DialogHeader>
             <DialogTitle>Anda belum login</DialogTitle>

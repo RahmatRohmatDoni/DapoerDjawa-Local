@@ -8,9 +8,9 @@ import type { jsPDF } from 'jspdf';
 
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { useConfirm } from '@/components/ui/ConfirmDialog';
-import { supabase } from '@/lib/supabase';
-import { API_URL, fetchWithTimeout, safeJson } from '@/lib/api';
+import { apiFetch, safeJson } from '@/lib/api';
 import { getStatusLabel } from '@/lib/constants';
+import { STORE_DOMAIN, STORE_PHONE } from '@/lib/store-defaults';
 import { toast } from '@/components/ui/toast';
 import type { Order, TrackingHistory } from './HistoryClient';
 
@@ -49,15 +49,11 @@ export default function OrderDetailModal({ order, open, onOpenChange, onOrderUpd
     setIsTracking(true);
     setTrackingError(null);
     try {
-      const { data: { session } } = await supabase.auth.getSession();
-      const res = await fetchWithTimeout(
-        `${API_URL}/biteship/tracking`,
+      const res = await apiFetch(
+        '/biteship/tracking',
         {
           method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            ...(session?.access_token ? { Authorization: `Bearer ${session.access_token}` } : {}),
-          },
+          headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ resi: order.tracking_number, courier: order.shipping_courier || 'jne' }),
           signal: controller.signal,
         },
@@ -102,15 +98,11 @@ export default function OrderDetailModal({ order, open, onOpenChange, onOrderUpd
     if (!confirmed) return;
     setIsCancelling(true);
     try {
-      const { data: { session: cancelSession } } = await supabase.auth.getSession();
-      const res = await fetchWithTimeout(
-        `${API_URL}/orders/${order.id}/cancel`,
+      const res = await apiFetch(
+        `/orders/${order.id}/cancel`,
         {
           method: 'PATCH',
-          headers: {
-            'Content-Type': 'application/json',
-            ...(cancelSession?.access_token ? { Authorization: `Bearer ${cancelSession.access_token}` } : {}),
-          },
+          headers: { 'Content-Type': 'application/json' },
         },
         15000,
       );
@@ -147,7 +139,7 @@ export default function OrderDetailModal({ order, open, onOpenChange, onOrderUpd
     doc.setFont('helvetica', 'normal');
     doc.setTextColor(100);
     doc.text('Toko Kue Kering Premium Balikpapan', 14, 26);
-    doc.text('www.dapoerdjawa.my.id', 14, 31);
+    doc.text(STORE_DOMAIN.replace(/^https?:\/\//, ''), 14, 31);
 
     // Invoice title
     doc.setFontSize(14);
@@ -225,7 +217,7 @@ export default function OrderDetailModal({ order, open, onOpenChange, onOrderUpd
     doc.setFont('helvetica', 'normal');
     doc.setTextColor(150);
     doc.text('Terima kasih telah berbelanja di DapoerDjawa!', 14, y);
-    doc.text('Hubungi kami via WhatsApp: +62 895-3832-70632', 14, y + 5);
+    doc.text(`Hubungi kami via WhatsApp: ${STORE_PHONE}`, 14, y + 5);
 
     doc.save(`Invoice_${order.invoice_number || order.id.substring(0, 8)}.pdf`);
   };

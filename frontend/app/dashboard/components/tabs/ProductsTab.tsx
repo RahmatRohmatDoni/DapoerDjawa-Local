@@ -17,7 +17,7 @@ import {
   ChevronRight,
 } from 'lucide-react';
 import { toast } from '@/components/ui/toast';
-import { API_URL, formatRupiah } from '@/lib/api';
+import { apiFetch, formatRupiah } from '@/lib/api';
 import {
   AlertDialog,
   AlertDialogAction,
@@ -29,23 +29,25 @@ import {
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog';
 
-import { supabase } from '@/lib/supabase';
+const ALLOWED_IMAGE_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp']);
 
 async function uploadProductImage(
   file: File | null,
-  prefix: string,
   errorLabel: string,
-): Promise<{ publicUrl: string; storagePath: string } | null> {
+): Promise<{ publicUrl: string; filename: string } | null> {
   if (!file) return null;
-  const fileExt = file.name.split('.').pop()?.toLowerCase() || 'jpg';
-  const safeExt = fileExt.replace(/[^a-z0-9]/g, '') || 'jpg';
-  const fileName = `${prefix}-${crypto.randomUUID()}.${safeExt}`;
-  const { error: uploadError } = await supabase.storage
-    .from('foto-produk')
-    .upload(fileName, file, { cacheControl: '3600', upsert: false, contentType: file.type });
-  if (uploadError) throw new Error(`Gagal mengunggah ${errorLabel}: ${uploadError.message}`);
-  const { data: publicUrlData } = supabase.storage.from('foto-produk').getPublicUrl(fileName);
-  return { publicUrl: publicUrlData.publicUrl, storagePath: fileName };
+  const formData = new FormData();
+  formData.append('file', file);
+  const res = await apiFetch(
+    '/admin/uploads/foto-produk',
+    { method: 'POST', body: formData },
+    30000,
+  );
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok || !body?.url || !body?.filename) {
+    throw new Error(`Gagal mengunggah ${errorLabel}: ${body?.message || body?.error || res.statusText}`);
+  }
+  return { publicUrl: body.url as string, filename: body.filename as string };
 }
 
 type ProductVariant = {
@@ -65,7 +67,7 @@ type ProductVariant = {
   size: string;
 };
 
-type SupabaseProductVariant = {
+type ApiProductVariant = {
   id: string;
   produk_id: string;
   price: number;
@@ -130,43 +132,47 @@ export default function ProductsTab() {
   const [imageFile3, setImageFile3] = useState<File | null>(null);
   const [imagePreview3, setImagePreview3] = useState<string | null>(null);
   const fileInputRef3 = useRef<HTMLInputElement>(null);
+  const activeBlobUrlsRef = useRef<Set<string>>(new Set());
+
+  const createTrackedBlobUrl = (file: File): string => {
+    const url = URL.createObjectURL(file);
+    activeBlobUrlsRef.current.add(url);
+    return url;
+  };
+
+  const revokeBlobUrl = (url: string | null): void => {
+    if (url && url.startsWith('blob:')) {
+      URL.revokeObjectURL(url);
+      activeBlobUrlsRef.current.delete(url);
+    }
+  };
+
+  useEffect(() => {
+    const activeBlobUrls = activeBlobUrlsRef.current;
+    return () => {
+      activeBlobUrls.forEach((url) => URL.revokeObjectURL(url));
+      activeBlobUrls.clear();
+    };
+  }, []);
 
   useEffect(() => {
     let isMounted = true;
     const loadProducts = async () => {
       setIsLoading(true);
       setLoadError(null);
-      const { data, error } = await supabase
-        .from('produk_varian')
-        .select(`
-            id,
-            produk_id,
-            price,
-            stok,
-            berat,
-            tinggi,
-            diameter,
-            img,
-            foto_2,
-            foto_3,
-            ukuran,
-            produk:produk_id (
-              id,
-              nama_produk,
-              deskripsi
-            )
-          `)
-        .order('created_at', { ascending: false });
-      if (!isMounted) return;
-      if (error) {
-        setLoadError(error.message || 'Gagal memuat data produk dari database.');
-        setProducts([]);
-        setIsLoading(false);
-        return;
-      }
-      if (data) {
+      try {
+        const res = await apiFetch('/admin/products', { method: 'GET' }, 15000);
+        const body = await res.json().catch(() => ({}));
+        if (!isMounted) return;
+        if (!res.ok) {
+          setLoadError(body?.message || body?.error || 'Gagal memuat data produk dari database.');
+          setProducts([]);
+          setIsLoading(false);
+          return;
+        }
+        const items = Array.isArray(body?.data) ? (body.data as ApiProductVariant[]) : [];
         setProducts(
-          (data as unknown as SupabaseProductVariant[]).map((item) => ({
+          items.map((item) => ({
             id: item.id,
             produk_id: item.produk?.id || item.produk_id,
             raw_name: item.produk?.nama_produk || 'Produk',
@@ -185,51 +191,28 @@ export default function ProductsTab() {
             size: item.ukuran,
           }))
         );
-      } else {
+      } catch (err) {
+        if (!isMounted) return;
+        setLoadError(getErrorMessage(err));
         setProducts([]);
+      } finally {
+        if (isMounted) setIsLoading(false);
       }
-      setIsLoading(false);
     };
     void loadProducts();
     return () => { isMounted = false; };
   }, [refreshKey]);
 
-  const deleteImageIfUnused = async (imageUrl: string) => {
-    try {
-      const [imgRes, foto2Res, foto3Res] = await Promise.all([
-        supabase.from('produk_varian').select('id', { count: 'exact', head: true }).eq('img', imageUrl),
-        supabase.from('produk_varian').select('id', { count: 'exact', head: true }).eq('foto_2', imageUrl),
-        supabase.from('produk_varian').select('id', { count: 'exact', head: true }).eq('foto_3', imageUrl),
-      ]);
-      if (imgRes.error || foto2Res.error || foto3Res.error) return;
-      const totalRefs = (imgRes.count ?? 0) + (foto2Res.count ?? 0) + (foto3Res.count ?? 0);
-      if (totalRefs === 0) {
-        const urlObj = new URL(imageUrl);
-        const marker = '/foto-produk/';
-        const idx = urlObj.pathname.indexOf(marker);
-        if (idx !== -1) {
-          const storagePath = decodeURIComponent(urlObj.pathname.substring(idx + marker.length));
-          if (storagePath) await supabase.storage.from('foto-produk').remove([storagePath]);
-        }
-      }
-    } catch {
-    }
-  };
-
-  const clearOptionalImage = (imageSlot: 'detail' | 'macro'): void => {
+  const clearImageSlot = (imageSlot: 'detail' | 'macro'): void => {
     if (imageSlot === 'detail') {
       setImageFile2(null);
-      setImagePreview2((prev) => {
-        if (prev && !prev.startsWith('http')) URL.revokeObjectURL(prev);
-        return null;
-      });
+      revokeBlobUrl(imagePreview2);
+      setImagePreview2(null);
       if (fileInputRef2.current) fileInputRef2.current.value = '';
     } else {
       setImageFile3(null);
-      setImagePreview3((prev) => {
-        if (prev && !prev.startsWith('http')) URL.revokeObjectURL(prev);
-        return null;
-      });
+      revokeBlobUrl(imagePreview3);
+      setImagePreview3(null);
       if (fileInputRef3.current) fileInputRef3.current.value = '';
     }
   };
@@ -240,26 +223,29 @@ export default function ProductsTab() {
   ): void => {
     const file = event.target.files?.[0];
     if (!file) return;
-    if (!file.type.startsWith('image/')) { toast.add({ type: 'error', title: 'File yang dipilih harus berupa gambar.' }); return; }
-    if (file.size > 5 * 1024 * 1024) { toast.add({ type: 'error', title: 'Ukuran gambar maksimal 5 MB.' }); return; }
+    if (!ALLOWED_IMAGE_TYPES.has(file.type)) {
+      event.target.value = '';
+      toast.add({ type: 'error', title: 'Format gambar harus JPG, PNG, atau WebP.' });
+      return;
+    }
+    if (file.size > 5 * 1024 * 1024) {
+      event.target.value = '';
+      toast.add({ type: 'error', title: 'Ukuran gambar maksimal 5 MB.' });
+      return;
+    }
+    const nextPreviewUrl = createTrackedBlobUrl(file);
     if (imageSlot === 'macro') {
+      revokeBlobUrl(imagePreview3);
       setImageFile3(file);
-      setImagePreview3((prev) => {
-        if (prev && !prev.startsWith('http')) URL.revokeObjectURL(prev);
-        return URL.createObjectURL(file);
-      });
+      setImagePreview3(nextPreviewUrl);
     } else if (imageSlot === 'detail') {
+      revokeBlobUrl(imagePreview2);
       setImageFile2(file);
-      setImagePreview2((prev) => {
-        if (prev && !prev.startsWith('http')) URL.revokeObjectURL(prev);
-        return URL.createObjectURL(file);
-      });
+      setImagePreview2(nextPreviewUrl);
     } else {
+      revokeBlobUrl(imagePreview);
       setImageFile(file);
-      setImagePreview((prev) => {
-        if (prev && !prev.startsWith('http')) URL.revokeObjectURL(prev);
-        return URL.createObjectURL(file);
-      });
+      setImagePreview(nextPreviewUrl);
     }
   };
 
@@ -274,22 +260,16 @@ export default function ProductsTab() {
     setFormTinggi('');
     setFormDiameter('');
     setImageFile(null);
-    setImagePreview((prev) => {
-      if (prev && !prev.startsWith('http')) URL.revokeObjectURL(prev);
-      return null;
-    });
+    revokeBlobUrl(imagePreview);
+    setImagePreview(null);
     if (fileInputRef.current) fileInputRef.current.value = '';
     setImageFile2(null);
-    setImagePreview2((prev) => {
-      if (prev && !prev.startsWith('http')) URL.revokeObjectURL(prev);
-      return null;
-    });
+    revokeBlobUrl(imagePreview2);
+    setImagePreview2(null);
     if (fileInputRef2.current) fileInputRef2.current.value = '';
     setImageFile3(null);
-    setImagePreview3((prev) => {
-      if (prev && !prev.startsWith('http')) URL.revokeObjectURL(prev);
-      return null;
-    });
+    revokeBlobUrl(imagePreview3);
+    setImagePreview3(null);
     if (fileInputRef3.current) fileInputRef3.current.value = '';
   };
 
@@ -332,91 +312,104 @@ export default function ProductsTab() {
     if (!Number.isInteger(weight) || weight < 1) { toast.add({ type: 'error', title: 'Berat kemasan harus bilangan bulat minimal 1 gram.' }); return; }
     if (!Number.isFinite(tinggi) || tinggi < 0.1) { toast.add({ type: 'error', title: 'Tinggi kemasan minimal 0.1 cm.' }); return; }
     if (!Number.isFinite(diameter) || diameter < 0.1) { toast.add({ type: 'error', title: 'Lebar/diameter kemasan minimal 0.1 cm.' }); return; }
-    setIsSubmitting(true);
-    const newlyUploadedPaths: string[] = [];
-    try {
-      const { data: { session } } = await supabase.auth.getSession();
-      if (!session?.access_token) {
-        throw new Error('Sesi login telah berakhir. Silakan login kembali.');
+    if (!editingProduct) {
+      const normalizedParentName = formName.trim().toLowerCase();
+      const parentVariants = products.filter(
+        (product) => product.raw_name.trim().toLowerCase() === normalizedParentName,
+      );
+      const hasMainImage = Boolean(imageFile || imagePreview);
+      const hasDetailImage = Boolean(imageFile2 || imagePreview2);
+      if (parentVariants.length === 0) {
+        if (!hasMainImage || !hasDetailImage) {
+          toast.add({
+            type: 'error',
+            title: 'Produk baru wajib memiliki Foto Utama dan Foto Detail.',
+          });
+          return;
+        }
+      } else {
+        const parentHasMainImage = parentVariants.some((product) => Boolean(product.image_url));
+        if (!hasMainImage && !parentHasMainImage) {
+          toast.add({
+            type: 'error',
+            title: 'Foto Utama produk wajib diunggah.',
+          });
+          return;
+        }
       }
-
+    }
+    setIsSubmitting(true);
+    const newlyUploadedFiles: string[] = [];
+    try {
       let finalImageUrl = imagePreview || '';
       let finalImageUrl2 = imagePreview2 || null;
       let finalImageUrl3 = imagePreview3 || null;
-      const uploadedMain = await uploadProductImage(imageFile, 'main', 'foto utama');
+      const uploadedMain = await uploadProductImage(imageFile, 'foto utama');
       if (uploadedMain) {
         finalImageUrl = uploadedMain.publicUrl;
-        newlyUploadedPaths.push(uploadedMain.storagePath);
+        newlyUploadedFiles.push(uploadedMain.filename);
       }
-      const uploadedDetail = await uploadProductImage(imageFile2, 'detail', 'foto detail');
+      const uploadedDetail = await uploadProductImage(imageFile2, 'foto detail');
       if (uploadedDetail) {
         finalImageUrl2 = uploadedDetail.publicUrl;
-        newlyUploadedPaths.push(uploadedDetail.storagePath);
+        newlyUploadedFiles.push(uploadedDetail.filename);
       }
-      const uploadedMacro = await uploadProductImage(imageFile3, 'macro', 'foto makro');
+      const uploadedMacro = await uploadProductImage(imageFile3, 'foto makro');
       if (uploadedMacro) {
         finalImageUrl3 = uploadedMacro.publicUrl;
-        newlyUploadedPaths.push(uploadedMacro.storagePath);
+        newlyUploadedFiles.push(uploadedMacro.filename);
       }
 
-      const authHeaders = {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${session.access_token}`,
-      };
-
       if (editingProduct) {
-        const res = await fetch(`${API_URL}/admin/products/${editingProduct.id}`, {
-          method: 'PATCH',
-          headers: authHeaders,
-          body: JSON.stringify({
-            nama_produk: formName.trim(),
-            deskripsi: formDesc.trim(),
-            ukuran: formSize.trim(),
-            price,
-            stok: stock,
-            berat: weight,
-            tinggi,
-            diameter,
-            img: finalImageUrl,
-            foto_2: finalImageUrl2,
-            foto_3: finalImageUrl3,
-          }),
-          signal: AbortSignal.timeout(20000),
-        });
+        const res = await apiFetch(
+          `/admin/products/${editingProduct.id}`,
+          {
+            method: 'PATCH',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              nama_produk: formName.trim(),
+              deskripsi: formDesc.trim(),
+              ukuran: formSize.trim(),
+              price,
+              stok: stock,
+              berat: weight,
+              tinggi,
+              diameter,
+              img: finalImageUrl,
+              foto_2: finalImageUrl2,
+              foto_3: finalImageUrl3,
+            }),
+          },
+          20000,
+        );
         const body = await res.json().catch(() => ({}));
         if (!res.ok) {
           throw new Error(body?.message || body?.error || 'Gagal memperbarui produk.');
         }
 
-        if (editingProduct.image_url && editingProduct.image_url !== finalImageUrl) {
-          await deleteImageIfUnused(editingProduct.image_url);
-        }
-        if (editingProduct.foto_2 && editingProduct.foto_2 !== finalImageUrl2) {
-          await deleteImageIfUnused(editingProduct.foto_2);
-        }
-        if (editingProduct.foto_3 && editingProduct.foto_3 !== finalImageUrl3) {
-          await deleteImageIfUnused(editingProduct.foto_3);
-        }
         toast.add({ type: 'success', title: 'Produk berhasil diperbarui!' });
       } else {
-        const res = await fetch(`${API_URL}/admin/products`, {
-          method: 'POST',
-          headers: authHeaders,
-          body: JSON.stringify({
-            nama_produk: formName.trim(),
-            deskripsi: formDesc.trim(),
-            ukuran: formSize.trim(),
-            price,
-            stok: stock,
-            berat: weight,
-            tinggi,
-            diameter,
-            img: finalImageUrl || null,
-            foto_2: finalImageUrl2,
-            foto_3: finalImageUrl3,
-          }),
-          signal: AbortSignal.timeout(20000),
-        });
+        const res = await apiFetch(
+          '/admin/products',
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              nama_produk: formName.trim(),
+              deskripsi: formDesc.trim(),
+              ukuran: formSize.trim(),
+              price,
+              stok: stock,
+              berat: weight,
+              tinggi,
+              diameter,
+              img: finalImageUrl || null,
+              foto_2: finalImageUrl2,
+              foto_3: finalImageUrl3,
+            }),
+          },
+          20000,
+        );
         const body = await res.json().catch(() => ({}));
         if (!res.ok) {
           throw new Error(body?.message || body?.error || 'Gagal menyimpan produk.');
@@ -428,10 +421,13 @@ export default function ProductsTab() {
       resetForm();
       setRefreshKey((current) => current + 1);
     } catch (error: unknown) {
-      if (newlyUploadedPaths.length > 0) {
+      for (const filename of newlyUploadedFiles) {
         try {
-          await supabase.storage.from('foto-produk').remove(newlyUploadedPaths);
+          await apiFetch(`/admin/uploads/foto-produk/${encodeURIComponent(filename)}`, {
+            method: 'DELETE',
+          });
         } catch {
+          // Best-effort cleanup
         }
       }
       toast.add({ type: 'error', title: getErrorMessage(error) });
@@ -445,27 +441,12 @@ export default function ProductsTab() {
     setIsDeleting(true);
     const loadingToast = toast.add({ type: 'loading', title: 'Menghapus produk...' });
     try {
-      const { data: { session } } = await supabase.auth.getSession();
-      if (!session?.access_token) {
-        throw new Error('Sesi login telah berakhir. Silakan login kembali.');
-      }
-
-      const res = await fetch(`${API_URL}/admin/products/${product.id}`, {
-        method: 'DELETE',
-        headers: {
-          Authorization: `Bearer ${session.access_token}`,
-        },
-        signal: AbortSignal.timeout(20000),
-      });
+      const res = await apiFetch(`/admin/products/${product.id}`, { method: 'DELETE' }, 20000);
       const body = await res.json().catch(() => ({}));
       if (!res.ok) {
         throw new Error(body?.message || body?.error || 'Gagal menghapus produk.');
       }
 
-      const deletedImages = body?.deletedImages as { img?: string | null; foto_2?: string | null; foto_3?: string | null } | undefined;
-      if (deletedImages?.img) await deleteImageIfUnused(deletedImages.img);
-      if (deletedImages?.foto_2) await deleteImageIfUnused(deletedImages.foto_2);
-      if (deletedImages?.foto_3) await deleteImageIfUnused(deletedImages.foto_3);
       toast.close(loadingToast);
       toast.add({ type: 'success', title: 'Produk berhasil dihapus.' });
       setRefreshKey((current) => current + 1);
@@ -481,6 +462,12 @@ export default function ProductsTab() {
     setDeleteTarget(product);
   };
 
+  const normalizedFormName = formName.trim().toLowerCase();
+  const isNewParentProduct =
+    !editingProduct &&
+    (!normalizedFormName ||
+      !products.some((product) => product.raw_name.trim().toLowerCase() === normalizedFormName));
+
   const normalizedSearchTerm = searchTerm.trim().toLowerCase();
   const filteredProducts = products.filter((product) => {
     if (!normalizedSearchTerm) return true;
@@ -488,9 +475,20 @@ export default function ProductsTab() {
   });
 
   const totalPages = Math.max(1, Math.ceil(filteredProducts.length / ITEMS_PER_PAGE));
+  const safePage = Math.min(currentPage, totalPages);
+
+  useEffect(() => {
+    if (!isLoading && currentPage > totalPages) {
+      const timer = window.setTimeout(() => {
+        setCurrentPage(totalPages);
+      }, 0);
+      return () => window.clearTimeout(timer);
+    }
+  }, [isLoading, currentPage, totalPages]);
+
   const paginatedProducts = filteredProducts.slice(
-    (currentPage - 1) * ITEMS_PER_PAGE,
-    currentPage * ITEMS_PER_PAGE
+    (safePage - 1) * ITEMS_PER_PAGE,
+    safePage * ITEMS_PER_PAGE
   );
 
   return (
@@ -604,15 +602,15 @@ export default function ProductsTab() {
       {!isLoading && filteredProducts.length > ITEMS_PER_PAGE && (
         <div className="flex flex-col sm:flex-row items-center justify-between gap-3 border-t pt-4">
           <p className="text-xs sm:text-sm text-gray-500">
-            Menampilkan {((currentPage - 1) * ITEMS_PER_PAGE) + 1}–{Math.min(currentPage * ITEMS_PER_PAGE, filteredProducts.length)} dari {filteredProducts.length} produk
+            Menampilkan {((safePage - 1) * ITEMS_PER_PAGE) + 1}–{Math.min(safePage * ITEMS_PER_PAGE, filteredProducts.length)} dari {filteredProducts.length} produk
           </p>
           <div className="flex items-center gap-1 sm:gap-2">
-            <button type="button" aria-label="Halaman sebelumnya" onClick={() => setCurrentPage((p) => Math.max(1, p - 1))} disabled={currentPage === 1} className="flex items-center gap-1 rounded-lg border px-2 sm:px-3 py-1.5 text-xs sm:text-sm font-medium text-gray-700 transition-colors hover:bg-gray-50 disabled:cursor-not-allowed disabled:opacity-40">
+            <button type="button" aria-label="Halaman sebelumnya" onClick={() => setCurrentPage((p) => Math.max(1, Math.min(p, totalPages) - 1))} disabled={safePage <= 1} className="flex items-center gap-1 rounded-lg border px-2 sm:px-3 py-1.5 text-xs sm:text-sm font-medium text-gray-700 transition-colors hover:bg-gray-50 disabled:cursor-not-allowed disabled:opacity-40">
               <ChevronLeft className="h-4 w-4" /> <span className="hidden sm:inline">Sebelumnya</span>
             </button>
             <div className="flex items-center gap-1">
               {Array.from({ length: totalPages }, (_, i) => i + 1)
-                .filter((page) => page === 1 || page === totalPages || Math.abs(page - currentPage) <= 1)
+                .filter((page) => page === 1 || page === totalPages || Math.abs(page - safePage) <= 1)
                 .reduce<(number | string)[]>((acc, page, idx, arr) => {
                   if (idx > 0 && page - (arr[idx - 1] as number) > 1) acc.push('...');
                   acc.push(page);
@@ -622,11 +620,11 @@ export default function ProductsTab() {
                   typeof page === 'string' ? (
                     <span key={`dots-${idx}`} className="px-1 sm:px-2 text-gray-400">…</span>
                   ) : (
-                    <button type="button" key={page} onClick={() => setCurrentPage(page)} className={`h-8 w-8 rounded-lg text-xs sm:text-sm font-medium transition-colors ${currentPage === page ? 'bg-amber-600 text-white' : 'text-gray-600 hover:bg-gray-100'}`}>{page}</button>
+                    <button type="button" key={page} onClick={() => setCurrentPage(page)} className={`h-8 w-8 rounded-lg text-xs sm:text-sm font-medium transition-colors ${safePage === page ? 'bg-amber-600 text-white' : 'text-gray-600 hover:bg-gray-100'}`}>{page}</button>
                   )
                 )}
             </div>
-            <button type="button" aria-label="Halaman selanjutnya" onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))} disabled={currentPage === totalPages} className="flex items-center gap-1 rounded-lg border px-2 sm:px-3 py-1.5 text-xs sm:text-sm font-medium text-gray-700 transition-colors hover:bg-gray-50 disabled:cursor-not-allowed disabled:opacity-40">
+            <button type="button" aria-label="Halaman selanjutnya" onClick={() => setCurrentPage((p) => Math.min(totalPages, Math.min(p, totalPages) + 1))} disabled={safePage >= totalPages} className="flex items-center gap-1 rounded-lg border px-2 sm:px-3 py-1.5 text-xs sm:text-sm font-medium text-gray-700 transition-colors hover:bg-gray-50 disabled:cursor-not-allowed disabled:opacity-40">
               <span className="hidden sm:inline">Selanjutnya</span> <ChevronRight className="h-4 w-4" />
             </button>
           </div>
@@ -647,7 +645,10 @@ export default function ProductsTab() {
             <form onSubmit={(event) => void handleSubmit(event)} className="space-y-6 p-6">
               <div className="grid grid-cols-1 gap-6 md:grid-cols-3">
                 <div>
-                  <label className="mb-2 block text-sm font-medium text-gray-700">Foto Utama (Halaman Depan)</label>
+                  <label className="mb-2 block text-sm font-medium text-gray-700">
+                    Foto Utama (Halaman Depan)
+                    {isNewParentProduct && <span className="ml-1 text-red-500">*</span>}
+                  </label>
                   <div onClick={() => fileInputRef.current?.click()} className="flex cursor-pointer flex-col items-center justify-center rounded-xl border-2 border-dashed border-gray-300 p-6 text-center transition-colors hover:border-amber-500 hover:bg-amber-50">
                     {imagePreview ? (
                       <div className="relative h-28 w-full">
@@ -657,7 +658,9 @@ export default function ProductsTab() {
                       <>
                         <Upload className="mb-2 h-8 w-8 text-gray-400" />
                         <p className="text-sm text-gray-500">Klik untuk upload foto</p>
-                        <p className="mt-1 text-xs text-gray-400">Toples tertutup</p>
+                        <p className="mt-1 text-xs text-gray-400">
+                          {isNewParentProduct ? 'Wajib • Toples tertutup' : 'Toples tertutup'}
+                        </p>
                       </>
                     )}
                     <input type="file" ref={fileInputRef} className="hidden" accept="image/jpeg,image/png,image/webp" onChange={(e) => handleImageChange(e, 'main')} />
@@ -665,11 +668,14 @@ export default function ProductsTab() {
                 </div>
                 <div>
                   <div className="mb-2 flex items-center justify-between gap-2">
-                    <label className="block text-sm font-medium text-gray-700">Foto Detail (Toples Terbuka)</label>
+                    <label className="block text-sm font-medium text-gray-700">
+                      Foto Detail (Toples Terbuka)
+                      {isNewParentProduct && <span className="ml-1 text-red-500">*</span>}
+                    </label>
                     {imagePreview2 && (
                       <button
                         type="button"
-                        onClick={() => clearOptionalImage('detail')}
+                        onClick={() => clearImageSlot('detail')}
                         disabled={isSubmitting}
                         className="text-xs font-medium text-red-600 hover:text-red-700 disabled:opacity-50"
                       >
@@ -686,7 +692,9 @@ export default function ProductsTab() {
                       <>
                         <Upload className="mb-2 h-8 w-8 text-gray-400" />
                         <p className="text-sm text-gray-500">Klik untuk upload foto</p>
-                        <p className="mt-1 text-xs text-gray-400">Toples terbuka</p>
+                        <p className="mt-1 text-xs text-gray-400">
+                          {isNewParentProduct ? 'Wajib • Toples terbuka' : 'Toples terbuka'}
+                        </p>
                       </>
                     )}
                     <input type="file" ref={fileInputRef2} className="hidden" accept="image/jpeg,image/png,image/webp" onChange={(e) => handleImageChange(e, 'detail')} />
@@ -694,11 +702,13 @@ export default function ProductsTab() {
                 </div>
                 <div>
                   <div className="mb-2 flex items-center justify-between gap-2">
-                    <label className="block text-sm font-medium text-gray-700">Foto Makro (Close-up)</label>
+                    <label className="block text-sm font-medium text-gray-700">
+                      Foto Makro (Close-up) <span className="text-xs font-normal text-gray-400">(Opsional)</span>
+                    </label>
                     {imagePreview3 && (
                       <button
                         type="button"
-                        onClick={() => clearOptionalImage('macro')}
+                        onClick={() => clearImageSlot('macro')}
                         disabled={isSubmitting}
                         className="text-xs font-medium text-red-600 hover:text-red-700 disabled:opacity-50"
                       >

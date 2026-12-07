@@ -12,8 +12,7 @@ import {
   Tooltip,
   ResponsiveContainer,
 } from 'recharts';
-import { supabase } from '@/lib/supabase';
-import { API_URL, formatRupiah } from '@/lib/api';
+import { apiFetch, formatRupiah } from '@/lib/api';
 import { toast } from '@/components/ui/toast';
 import FpGrowthVisualization, { type FpGrowthProcessData } from './FpGrowthVisualization';
 
@@ -112,13 +111,11 @@ function OverviewTab() {
     }, 15000);
     const loadStats = async () => {
       try {
-        const { data: { session } } = await supabase.auth.getSession();
-        const res = await fetch(`${API_URL}/analytics/dashboard`, {
-          headers: {
-            ...(session?.access_token ? { Authorization: `Bearer ${session.access_token}` } : {}),
-          },
-          signal: controller.signal,
-        });
+        const res = await apiFetch(
+          '/analytics/dashboard',
+          { signal: controller.signal },
+          15000,
+        );
         const data = await res.json().catch(() => ({}));
         if (!res.ok) {
           throw new Error(data.error || data.message || `Gagal memuat statistik (${res.status})`);
@@ -236,7 +233,7 @@ function OverviewTab() {
     {
       title: 'Total Produk',
       value: totalProducts.toString(),
-      subtext: 'Katalog varian toko',
+      subtext: 'Katalog produk toko',
       icon: Box,
       color: 'text-purple-600',
       bgColor: 'bg-purple-50',
@@ -250,16 +247,15 @@ function OverviewTab() {
     if (isLoadingFpGrowth) return;
     setIsLoadingFpGrowth(true);
     try {
-      const { data: { session } } = await supabase.auth.getSession();
-      const response = await fetch(`${API_URL}/analytics/fp-growth`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          ...(session?.access_token ? { Authorization: `Bearer ${session.access_token}` } : {}),
+      const response = await apiFetch(
+        '/analytics/fp-growth',
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ minSupport, minConfidence }),
         },
-        body: JSON.stringify({ minSupport, minConfidence }),
-        signal: AbortSignal.timeout(60000),
-      });
+        60000,
+      );
       const res = await response.json().catch(() => ({}));
       if (!response.ok) {
         throw new Error(res.error || res.message || `Server error ${response.status}`);
@@ -267,18 +263,13 @@ function OverviewTab() {
       if (res.success) {
         const rulesCount = res.totalRules || 0;
         setShowFpGrowthResults(true);
-        if (res.processData) setFpGrowthProcessData(res.processData);
+        setFpGrowthProcessData(res.processData ?? null);
         if (rulesCount > 0) {
           toast.add({ type: 'success', title: `Berhasil! Ditemukan ${rulesCount} rekomendasi bundling terbaru.` });
         } else {
           toast.add({ type: 'info', title: res.message || 'Tidak ditemukan pola bundling dari data transaksi saat ini.' });
         }
-        const statsRes = await fetch(`${API_URL}/analytics/dashboard`, {
-          headers: {
-            ...(session?.access_token ? { Authorization: `Bearer ${session.access_token}` } : {}),
-          },
-          signal: AbortSignal.timeout(15000),
-        });
+        const statsRes = await apiFetch('/analytics/dashboard', { method: 'GET' }, 15000);
         const statsData = await statsRes.json().catch(() => ({}));
         if (!statsRes.ok) throw new Error(statsData.error || 'Gagal memperbarui statistik dashboard.');
         if (statsData.success) {
@@ -362,7 +353,6 @@ function OverviewTab() {
 
     const checkPageBreak = (y: number, needed: number): number => {
       if (y + needed > pageHeight - 25) {
-        drawFooter(doc.getNumberOfPages());
         doc.addPage();
         return 20;
       }
@@ -402,7 +392,7 @@ function OverviewTab() {
     const cardData = [
       { label: `Pendapatan (${periodText})`, value: formatRupiah(pdfPeriodStats.revenue), accent: COLORS.emerald600 },
       { label: `Pesanan (${periodText})`, value: `${pdfPeriodStats.orders}`, accent: COLORS.blue600 },
-      { label: 'Varian Produk', value: `${totalProducts}`, accent: COLORS.amber600 },
+      { label: 'Total Produk', value: `${totalProducts}`, accent: COLORS.amber600 },
       { label: 'Bundling Aktif', value: `${activeRulesCount}`, accent: COLORS.dark },
     ];
 
@@ -490,6 +480,12 @@ function OverviewTab() {
         },
       });
       y = (doc as unknown as JsPDFCustom).lastAutoTable.finalY + 14;
+    } else {
+      doc.setFontSize(9);
+      doc.setFont('helvetica', 'italic');
+      doc.setTextColor(...COLORS.slate500);
+      doc.text('Belum ada data penjualan produk untuk periode ini.', margin, y + 4);
+      y += 16;
     }
 
     if (fpGrowthRules.length > 0) {

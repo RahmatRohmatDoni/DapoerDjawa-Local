@@ -22,6 +22,15 @@ function isAllowedStoreUrl(value: unknown, expectedOrigin: string): value is str
 }
 
 export async function POST(req: NextRequest) {
+  const storeUrl = new URL(STORE_DOMAIN);
+  if (
+    process.env.ENABLE_INDEXNOW !== 'true' ||
+    storeUrl.hostname === 'localhost' ||
+    storeUrl.hostname === '127.0.0.1'
+  ) {
+    return NextResponse.json({ ok: true, skipped: true, reason: 'local-mode' });
+  }
+
   const secret = process.env.INDEXNOW_SECRET;
   const provided = req.headers.get('x-indexnow-secret');
   if (!isValidSecret(provided, secret)) {
@@ -32,7 +41,6 @@ export async function POST(req: NextRequest) {
   const rawUrls: unknown[] = Array.isArray(body?.urls) ? body.urls : [];
   if (!rawUrls.length) return NextResponse.json({ ok: false, reason: 'no urls' }, { status: 400 });
 
-  const storeUrl = new URL(STORE_DOMAIN);
   if (!rawUrls.every((u) => isAllowedStoreUrl(u, storeUrl.origin))) {
     return NextResponse.json({ ok: false, reason: 'invalid urls' }, { status: 400 });
   }

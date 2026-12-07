@@ -32,8 +32,8 @@ export default function PrivacyPolicy() {
               <h2 className="mb-3 text-lg font-bold text-gray-900">3. Penyimpanan dan Keamanan Data</h2>
               <ul className="list-disc space-y-2 pl-5 leading-relaxed">
                 <li>Data Anda disimpan pada server yang dilindungi oleh enkripsi dan protokol keamanan standar industri.</li>
-                <li>Kami menggunakan layanan Supabase sebagai penyedia basis data dengan fitur Row Level Security (RLS) untuk memastikan setiap pengguna hanya dapat mengakses data miliknya sendiri.</li>
-                <li>Pembayaran diproses melalui Midtrans yang telah tersertifikasi PCI-DSS. DapoerDjawa tidak menyimpan data kartu kredit atau debit Anda.</li>
+                <li>Data Anda disimpan pada server basis data PostgreSQL lokal yang dilindungi oleh autentikasi JWT HttpOnly cookie dan kontrol akses berbasis peran.</li>
+                <li>Pembayaran pada lingkungan lokal menggunakan simulator pembayaran terenkripsi (SHA-512), atau penyedia gerbang pembayaran resmi saat berjalan di mode produksi.</li>
                 <li>Kata sandi akun Anda disimpan dalam bentuk hash dan tidak dapat dibaca oleh siapa pun, termasuk tim kami.</li>
               </ul>
             </section>

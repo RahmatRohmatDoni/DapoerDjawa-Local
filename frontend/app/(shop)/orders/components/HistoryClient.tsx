@@ -6,7 +6,8 @@ import Link from 'next/link';
 import { ArrowLeft, Package } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 
-import { supabase } from '@/lib/supabase';
+import { API_URL, apiFetch, attemptSessionRefresh, safeJson } from '@/lib/api';
+import { useAuth } from '@/lib/auth-context';
 import { Skeleton } from '@/components/ui/skeleton';
 import Breadcrumbs from '@/components/ui/Breadcrumbs';
 import OrderDetailModal from './OrderDetailModal';
@@ -17,15 +18,11 @@ export type Order = { id: string; invoice_number: string; status: string; grand_
 export type TrackingHistory = { note: string; status: string; updated_at: string; };
 
 const fetchOrderHistory = async (): Promise<Order[]> => {
-  const { data: { user } } = await supabase.auth.getUser();
-  if (!user) return [];
-  const { data, error } = await supabase
-    .from('orders')
-    .select('*, order_items(*)')
-    .eq('user_id', user.id)
-    .order('created_at', { ascending: false });
-  if (error) throw new Error(error.message);
-  return (data as Order[]) || [];
+  const res = await apiFetch('/orders', { method: 'GET' });
+  if (res.status === 401) return [];
+  const result = await safeJson<{ data?: Order[]; error?: string; message?: string }>(res);
+  if (!res.ok) throw new Error(result.error || result.message || 'Gagal memuat riwayat pesanan');
+  return result.data || [];
 };
 
 const STATUS_TABS = [
@@ -50,35 +47,91 @@ export default function HistoryClient() {
   const [selectedOrder, setSelectedOrder] = useState<Order | null>(null);
   const [activeTab, setActiveTab] = useState('semua');
   const queryClient = useQueryClient();
+  const { user, loading: authLoading } = useAuth();
+  const userId = user?.id ?? null;
 
   const { data: orders = [], isLoading, isError, error } = useQuery({
-    queryKey: ['orderHistory'],
+    queryKey: ['orderHistory', userId],
     queryFn: fetchOrderHistory,
     staleTime: 1000 * 60 * 5,
+    enabled: !!userId,
   });
 
+  const isOrderLoading = authLoading || isLoading;
+
   useEffect(() => {
-    let cancelled = false;
-    let channel: ReturnType<typeof supabase.channel> | null = null;
-    const setup = async () => {
-      const { data: { user } } = await supabase.auth.getUser();
-      if (cancelled || !user) return;
-      channel = supabase.channel(`realtime-orders-${user.id}`)
-        .on('postgres_changes', {
-          event: 'UPDATE',
-          schema: 'public',
-          table: 'orders',
-          filter: `user_id=eq.${user.id}`,
-        }, () => {
-          queryClient.invalidateQueries({ queryKey: ['orderHistory'] });
-        }).subscribe();
+    if (!userId || typeof EventSource === 'undefined') return;
+
+    const MAX_RETRIES = 5;
+    const BASE_DELAY_MS = 1000;
+    let eventSource: EventSource | null = null;
+    let reconnectTimer: number | null = null;
+    let retryCount = 0;
+    let disposed = false;
+    let isRecovering = false;
+
+    const handleUpdate = () => {
+      void queryClient.invalidateQueries({ queryKey: ['orderHistory', userId] });
     };
-    void setup();
+
+    const closeCurrent = () => {
+      if (!eventSource) return;
+      eventSource.removeEventListener('order_updated', handleUpdate);
+      eventSource.onopen = null;
+      eventSource.onmessage = null;
+      eventSource.onerror = null;
+      eventSource.close();
+      eventSource = null;
+    };
+
+    const connect = () => {
+      if (disposed) return;
+      closeCurrent();
+
+      const es = new EventSource(`${API_URL}/events/orders`, {
+        withCredentials: true,
+      });
+      eventSource = es;
+
+      es.onopen = () => {
+        retryCount = 0;
+      };
+
+      es.addEventListener('order_updated', handleUpdate);
+      es.onmessage = handleUpdate;
+
+      es.onerror = () => {
+        if (disposed || isRecovering) return;
+        closeCurrent();
+
+        if (retryCount >= MAX_RETRIES) return;
+        isRecovering = true;
+        const attempt = retryCount;
+        retryCount += 1;
+
+        void attemptSessionRefresh().then((refreshed) => {
+          isRecovering = false;
+          if (disposed || !refreshed) return;
+          const delay = Math.min(BASE_DELAY_MS * 2 ** attempt, 30000);
+          reconnectTimer = window.setTimeout(() => {
+            reconnectTimer = null;
+            connect();
+          }, delay);
+        });
+      };
+    };
+
+    connect();
+
     return () => {
-      cancelled = true;
-      if (channel) void supabase.removeChannel(channel);
+      disposed = true;
+      if (reconnectTimer !== null) {
+        window.clearTimeout(reconnectTimer);
+        reconnectTimer = null;
+      }
+      closeCurrent();
     };
-  }, [queryClient]);
+  }, [userId, queryClient]);
 
   const tabCounts = useMemo(() => {
     const counts: Record<string, number> = { semua: orders.length };
@@ -113,7 +166,7 @@ export default function HistoryClient() {
       </div>
 
       {/* Status filter tabs */}
-      {!isLoading && !isError && orders.length > 0 && (
+      {!isOrderLoading && !isError && orders.length > 0 && (
         <div className="mb-4 md:mb-6 -mx-1">
           <div className="overflow-x-auto scrollbar-hide">
             <div className="flex gap-2 px-1 whitespace-nowrap">
@@ -150,7 +203,7 @@ export default function HistoryClient() {
       )}
 
       <div className="bg-white rounded-2xl md:rounded-3xl p-4 sm:p-6 md:p-8 border border-gray-100 shadow-sm">
-        {isLoading ? (
+        {isOrderLoading ? (
           <div className="space-y-4">
             {[1, 2, 3].map((i) => (
               <div key={i} className="border border-gray-100 rounded-2xl p-4 md:p-5 flex flex-col md:flex-row gap-4">
@@ -196,7 +249,7 @@ export default function HistoryClient() {
         )}
       </div>
 
-      <OrderDetailModal order={selectedOrder ? orders.find((o) => o.id === selectedOrder.id) ?? selectedOrder : null} open={!!selectedOrder} onOpenChange={(isOpen) => !isOpen && setSelectedOrder(null)} onOrderUpdated={() => queryClient.invalidateQueries({ queryKey: ['orderHistory'] })} />
+      <OrderDetailModal order={selectedOrder ? orders.find((o) => o.id === selectedOrder.id) ?? selectedOrder : null} open={!!selectedOrder} onOpenChange={(isOpen) => !isOpen && setSelectedOrder(null)} onOrderUpdated={() => queryClient.invalidateQueries({ queryKey: ['orderHistory', userId] })} />
     </div>
   );
 }

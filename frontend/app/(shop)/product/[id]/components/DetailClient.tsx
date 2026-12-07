@@ -1,10 +1,11 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { useQueryClient } from '@tanstack/react-query';
 
-import { supabase } from '@/lib/supabase';
+import { useAuth } from '@/lib/auth-context';
+import { apiFetch, safeJson } from '@/lib/api';
 import { toast } from '@/components/ui/toast';
 import { useConfirm } from '@/components/ui/ConfirmDialog';
 import { useCartModal } from '@/components/ui/AddToCartModal';
@@ -37,33 +38,20 @@ export default function DetailClient({ product, initialReviews, fpGrowthProducts
   const [newComment, setNewComment] = useState('');
   const [isSubmittingReview, setIsSubmittingReview] = useState(false);
 
-  const [currentUser, setCurrentUser] = useState<{ id: string; nama_user: string; email: string; role?: string } | null>(null);
+  const { user: authUser } = useAuth();
+  const currentUser = authUser
+    ? {
+        id: authUser.id,
+        nama_user: authUser.nama_user || authUser.email?.split('@')[0] || 'Pelanggan',
+        email: authUser.email || '',
+        role: authUser.role,
+      }
+    : null;
 
   const [replyingTo, setReplyingTo] = useState<string | null>(null);
   const [replyText, setReplyText] = useState('');
   const [isSubmittingReply, setIsSubmittingReply] = useState(false);
   const [deletingReviewId, setDeletingReviewId] = useState<string | null>(null);
-
-  useEffect(() => {
-    const checkAuth = async () => {
-      const { data: { user } } = await supabase.auth.getUser();
-      if (!user) return;
-
-      const { data: userData } = await supabase
-        .from('users')
-        .select('nama_user, role')
-        .eq('id_user', user.id)
-        .maybeSingle();
-
-      setCurrentUser({
-        id: user.id,
-        nama_user: userData?.nama_user || user.email?.split('@')[0] || 'Pelanggan',
-        email: user.email || '',
-        role: userData?.role,
-      });
-    };
-    checkAuth();
-  }, []);
 
   const handleAddToCart = async () => {
     if (isAddingToCart) return;
@@ -91,30 +79,17 @@ export default function DetailClient({ product, initialReviews, fpGrowthProducts
 
     setIsAddingToCart(true);
     try {
-      const { data: existingItem, error: existingError } = await supabase
-        .from('cart_items')
-        .select('id, qty')
-        .eq('user_id', currentUser.id)
-        .eq('variant_id', selectedVariant.id)
-        .maybeSingle();
-
-      if (existingError) throw existingError;
-
-      if (existingItem) {
-        const newTotalQty = existingItem.qty + qty;
-        if (newTotalQty > batasStok) {
-          setIsAddingToCart(false);
-          return toast.add({ type: 'error', title: `Sudah ada ${existingItem.qty} pcs di keranjang. Sisa stok hanya cukup untuk ${batasStok - existingItem.qty} pcs lagi` });
-        }
-        const { error } = await supabase.from('cart_items').update({ qty: newTotalQty }).eq('id', existingItem.id);
-        if (error) throw error;
-      } else {
-        const { error } = await supabase.from('cart_items').insert([{
-          user_id: currentUser.id,
+      const res = await apiFetch('/cart/items', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
           variant_id: selectedVariant.id,
           qty,
-        }]);
-        if (error) throw error;
+        }),
+      });
+      const result = await safeJson<{ success?: boolean; error?: string; message?: string }>(res);
+      if (!res.ok) {
+        throw new Error(result.error || result.message || 'Gagal menambahkan produk ke keranjang.');
       }
 
       await queryClient.invalidateQueries({ queryKey: ['cart'] });
@@ -141,25 +116,26 @@ export default function DetailClient({ product, initialReviews, fpGrowthProducts
 
     setIsSubmittingReview(true);
     try {
-      const { data, error } = await supabase.from('reviews').insert([{
-        produk_id: product.id,
-        varian_id: reviewVariantId,
-        user_id: currentUser.id,
-        user_name: currentUser.nama_user,
-        rating: newRating,
-        comment: newComment.trim(),
-      }]).select().single();
-      if (error) {
-        // Handle duplicate review (unique constraint violation)
-        if (error.code === '23505' || error.message?.toLowerCase().includes('duplicate') || error.message?.toLowerCase().includes('unique')) {
-          toast.add({ type: 'error', title: 'Anda sudah memberikan ulasan untuk produk ini.' });
+      const res = await apiFetch(`/products/${product.id}/reviews`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          varian_id: reviewVariantId || undefined,
+          rating: newRating,
+          comment: newComment.trim(),
+        }),
+      });
+      const result = await safeJson<{ data?: Review; error?: string; message?: string }>(res);
+      if (!res.ok) {
+        if (res.status === 409) {
+          toast.add({ type: 'error', title: result.message || 'Anda sudah memberikan ulasan untuk produk ini.' });
           setIsSubmittingReview(false);
           return;
         }
-        throw error;
+        throw new Error(result.error || result.message || 'Terjadi kesalahan saat mengirim ulasan.');
       }
-      if (data) {
-        setReviews((current) => [data as Review, ...current]);
+      if (result.data) {
+        setReviews((current) => [result.data as Review, ...current]);
         setNewComment('');
         setNewRating(5);
         toast.add({ type: 'success', title: 'Ulasan berhasil dikirim' });
@@ -184,8 +160,13 @@ export default function DetailClient({ product, initialReviews, fpGrowthProducts
 
     setIsSubmittingReply(true);
     try {
-      const { error } = await supabase.from('reviews').update({ reply: text }).eq('id', reviewId);
-      if (error) throw error;
+      const res = await apiFetch(`/reviews/${reviewId}/reply`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ reply: text }),
+      });
+      const result = await safeJson<{ error?: string; message?: string }>(res);
+      if (!res.ok) throw new Error(result.error || result.message || 'Gagal menyimpan balasan.');
 
       setReviews((current) => current.map((review) => (review.id === reviewId ? { ...review, reply: text } : review)));
       setReplyText('');
@@ -211,14 +192,9 @@ export default function DetailClient({ product, initialReviews, fpGrowthProducts
 
     setDeletingReviewId(reviewId);
     try {
-      // Ownership check: admin/owner can delete any, customer can only delete own
-      let query = supabase.from('reviews').delete().eq('id', reviewId);
-      const normalizedRole = currentUser?.role?.toLowerCase();
-      if (normalizedRole !== 'admin' && normalizedRole !== 'owner') {
-        query = query.eq('user_id', currentUser?.id ?? '');
-      }
-      const { error } = await query;
-      if (error) throw error;
+      const res = await apiFetch(`/reviews/${reviewId}`, { method: 'DELETE' });
+      const result = await safeJson<{ error?: string; message?: string }>(res);
+      if (!res.ok) throw new Error(result.error || result.message || 'Gagal menghapus ulasan.');
 
       setReviews((current) => current.filter((review) => review.id !== reviewId));
       toast.add({ type: 'success', title: 'Ulasan berhasil dihapus' });

@@ -8,10 +8,11 @@ dist/
 # Coverage
 coverage/
 
-# Environment
-*.env
+# Environment (local dev .env & .env.local intentionally tracked; keep backups ignored)
 *.env.*
 !*.env.example
+!frontend/.env.local
+*.bak
 
 # Sensitive files
 Penting/
@@ -36,3 +37,8 @@ AUDIT_LOGS_MIGRATION.sql
 # Skripsi files
 penyusunan skripsi/
 belajar.md
+
+# Local sales dataset (contains customer phone numbers) & local uploads
+Data Penjualan/
+backend/uploads/
+

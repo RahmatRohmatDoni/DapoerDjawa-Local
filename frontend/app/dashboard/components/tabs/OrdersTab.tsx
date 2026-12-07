@@ -3,10 +3,12 @@
 import { useEffect, useState } from 'react';
 import Image from 'next/image';
 import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query';
-import { supabase } from '@/lib/supabase';
-import { API_URL } from '@/lib/api';
+import { API_URL, apiFetch, fetchWithTimeout } from '@/lib/api';
 import { getStatusLabel, getStatusColorAdmin as getStatusColor } from '@/lib/constants';
-import { AlertCircle, CheckCircle2, ChevronLeft, ChevronRight, Clock, Eye, Loader2, MapPin, Package, RefreshCw, Search, Truck, X } from 'lucide-react';
+import { AlertCircle, CheckCircle2, ChevronLeft, ChevronRight, Clock, CreditCard, Eye, Loader2, MapPin, Package, RefreshCw, Search, Truck, X } from 'lucide-react';
+
+const IS_MOCK_PAYMENT = process.env.NEXT_PUBLIC_PAYMENT_PROVIDER !== 'midtrans';
+const IS_MOCK_SHIPPING = process.env.NEXT_PUBLIC_SHIPPING_PROVIDER !== 'biteship';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import {
@@ -63,6 +65,7 @@ export default function OrdersTab() {
   const [isRejectingCancel, setIsRejectingCancel] = useState(false);
   const [isMarkingDelivered, setIsMarkingDelivered] = useState(false);
   const [isTracking, setIsTracking] = useState(false);
+  const [isSimulatingMock, setIsSimulatingMock] = useState(false);
   const [trackingData, setTrackingData] = useState<TrackingHistory[] | null>(null);
   const [currentPage, setCurrentPage] = useState(1);
   const [statusFilter, setStatusFilter] = useState('');
@@ -89,7 +92,6 @@ export default function OrdersTab() {
   } = useQuery<OrdersResponse>({
     queryKey: ['admin-orders', currentPage, statusFilter, debouncedSearch],
     queryFn: async ({ signal }) => {
-      const { data: { session } } = await supabase.auth.getSession();
       const params = new URLSearchParams({
         page: String(currentPage),
         limit: String(ITEMS_PER_PAGE),
@@ -97,10 +99,11 @@ export default function OrdersTab() {
       if (statusFilter) params.set('status', statusFilter);
       if (debouncedSearch) params.set('search', debouncedSearch);
 
-      const res = await fetch(`${API_URL}/admin/orders?${params.toString()}`, {
-        headers: { ...(session?.access_token ? { Authorization: `Bearer ${session.access_token}` } : {}) },
-        signal,
-      });
+      const res = await apiFetch(
+        `/admin/orders?${params.toString()}`,
+        { signal },
+        15000,
+      );
       const body = await res.json().catch(() => ({}));
       if (!res.ok) {
         throw new Error(body.error || body.message || 'Gagal memuat pesanan');
@@ -114,25 +117,114 @@ export default function OrdersTab() {
   const orders = ordersResult?.data ?? [];
   const totalOrders = ordersResult?.pagination?.total ?? 0;
   const totalPages = Math.max(1, ordersResult?.pagination?.totalPages ?? 1);
+  const safePage = Math.min(currentPage, totalPages);
+  const isClampingPage = Boolean(ordersResult?.pagination) && currentPage > totalPages;
   const paginatedOrders = orders;
   const activeOrder = selectedOrder
     ? orders.find((o) => o.id === selectedOrder.id) ?? selectedOrder
     : null;
 
   useEffect(() => {
-    const channel = supabase
-      .channel('realtime-admin-orders')
-      .on(
-        'postgres_changes',
-        { event: '*', schema: 'public', table: 'orders' },
-        () => {
-          void queryClient.invalidateQueries({ queryKey: ['admin-orders'] });
-        },
-      )
-      .subscribe();
+    if (!ordersResult?.pagination) return;
+    if (currentPage > totalPages) {
+      const timer = window.setTimeout(() => {
+        setCurrentPage(totalPages);
+      }, 0);
+      return () => window.clearTimeout(timer);
+    }
+  }, [ordersResult?.pagination, currentPage, totalPages]);
+
+  useEffect(() => {
+    if (typeof EventSource === 'undefined') return;
+    const MAX_RETRIES = 5;
+    let disposed = false;
+    let retryCount = 0;
+    let isRecovering = false;
+    let eventSource: EventSource | null = null;
+    let reconnectTimer: number | null = null;
+    let refreshController: AbortController | null = null;
+
+    const handleUpdate = () => {
+      void queryClient.invalidateQueries({ queryKey: ['admin-orders'] });
+    };
+
+    const closeCurrentStream = () => {
+      if (!eventSource) return;
+      eventSource.removeEventListener('order_updated', handleUpdate);
+      eventSource.onmessage = null;
+      eventSource.onopen = null;
+      eventSource.onerror = null;
+      eventSource.close();
+      eventSource = null;
+    };
+
+    const connect = () => {
+      if (disposed) return;
+      closeCurrentStream();
+      const es = new EventSource(`${API_URL}/events/admin/orders`, {
+        withCredentials: true,
+      });
+      eventSource = es;
+
+      es.onopen = () => {
+        retryCount = 0;
+      };
+      es.addEventListener('order_updated', handleUpdate);
+      es.onmessage = handleUpdate;
+
+      es.onerror = () => {
+        if (disposed || isRecovering) return;
+        closeCurrentStream();
+        if (retryCount >= MAX_RETRIES) return;
+
+        isRecovering = true;
+        retryCount += 1;
+        const delayMs = Math.min(1000 * 2 ** (retryCount - 1), 30000);
+
+        refreshController?.abort();
+        refreshController = new AbortController();
+        const signal = refreshController.signal;
+
+        void (async () => {
+          let authExpired = false;
+          try {
+            const refreshRes = await fetchWithTimeout(
+              `${API_URL}/auth/refresh`,
+              { method: 'POST', signal },
+              10000,
+            );
+            if (refreshRes.status === 401 || refreshRes.status === 403) {
+              authExpired = true;
+            }
+          } catch {
+            // Transient error: fall through to bounded exponential backoff retry
+          }
+
+          if (disposed || authExpired) {
+            isRecovering = false;
+            return;
+          }
+
+          reconnectTimer = window.setTimeout(() => {
+            reconnectTimer = null;
+            isRecovering = false;
+            connect();
+          }, delayMs);
+        })();
+      };
+    };
+
+    connect();
 
     return () => {
-      void supabase.removeChannel(channel);
+      disposed = true;
+      refreshController?.abort();
+      refreshController = null;
+      if (reconnectTimer !== null) {
+        window.clearTimeout(reconnectTimer);
+        reconnectTimer = null;
+      }
+      closeCurrentStream();
     };
   }, [queryClient]);
 
@@ -153,25 +245,40 @@ export default function OrdersTab() {
     setIsProcessingPickup(true);
     const loadingToast = toast.add({ type: 'loading', title: 'Meminta pickup ke Biteship...' });
     try {
-      const { data: { session: pickupSession } } = await supabase.auth.getSession();
-      const res = await fetch(`${API_URL}/biteship/order`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', ...(pickupSession?.access_token ? { Authorization: `Bearer ${pickupSession.access_token}` } : {}) },
-        body: JSON.stringify({ orderId }),
-        signal: AbortSignal.timeout(25000),
-      });
+      const res = await apiFetch(
+        '/biteship/order',
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ orderId }),
+        },
+        25000,
+      );
       const result = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(result.error || result.message || 'Gagal membuat pengiriman');
-      const newTrackingNumber = result.tracking_number || result.resi;
+      const newTrackingNumber =
+        typeof result.tracking_number === 'string' && result.tracking_number.trim()
+          ? result.tracking_number.trim()
+          : typeof result.resi === 'string' && result.resi.trim()
+            ? result.resi.trim()
+            : '';
       toast.close(loadingToast);
-      toast.add({ type: 'success', title: `Pickup berhasil! Resi: ${newTrackingNumber}` });
-      if (selectedOrder) {
-        setSelectedOrder({
-          ...selectedOrder,
-          status: 'shipped',
-          tracking_number: newTrackingNumber,
-        });
-      }
+      toast.add({
+        type: 'success',
+        title: newTrackingNumber
+          ? `Pickup berhasil! Resi: ${newTrackingNumber}`
+          : 'Pickup berhasil diajukan!',
+      });
+      setSelectedOrder((prev) =>
+        prev && prev.id === orderId
+          ? {
+              ...prev,
+              status: 'shipped',
+              tracking_number: newTrackingNumber || prev.tracking_number,
+              biteship_order_id: result.biteship_order_id ?? prev.biteship_order_id,
+            }
+          : prev,
+      );
       await queryClient.invalidateQueries({ queryKey: ['admin-orders'] });
     } catch (error: unknown) {
       toast.close(loadingToast);
@@ -190,16 +297,18 @@ export default function OrdersTab() {
     }
     setIsTracking(true);
     try {
-      const { data: { session: trackSession } } = await supabase.auth.getSession();
-      const res = await fetch(`${API_URL}/biteship/tracking`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', ...(trackSession?.access_token ? { Authorization: `Bearer ${trackSession.access_token}` } : {}) },
-        body: JSON.stringify({
-          resi: trackingNumber,
-          courier,
-        }),
-        signal: AbortSignal.timeout(20000),
-      });
+      const res = await apiFetch(
+        '/biteship/tracking',
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            resi: trackingNumber,
+            courier,
+          }),
+        },
+        20000,
+      );
       const result = await res.json().catch(() => ({}));
       if (!res.ok || !result.success) throw new Error(result.error || result.message || 'Gagal melacak paket');
       const history = result.history || [];
@@ -208,16 +317,21 @@ export default function OrdersTab() {
         (item.status || '').toLowerCase() === 'delivered'
       );
       if (isDelivered && activeOrder.status.toLowerCase() !== 'delivered') {
-        const { data: { session: statusSession } } = await supabase.auth.getSession();
-        const statusRes = await fetch(`${API_URL}/admin/orders/${activeOrder.id}/status`, {
-          method: 'PATCH',
-          headers: { 'Content-Type': 'application/json', ...(statusSession?.access_token ? { Authorization: `Bearer ${statusSession.access_token}` } : {}) },
-          body: JSON.stringify({ status: 'delivered' }),
-          signal: AbortSignal.timeout(15000),
-        });
+        const statusRes = await apiFetch(
+          `/admin/orders/${activeOrder.id}/status`,
+          {
+            method: 'PATCH',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ status: 'delivered' }),
+          },
+          15000,
+        );
         if (statusRes.ok) {
           toast.add({ type: 'success', title: 'Yeay! Paket ini terdeteksi sudah sampai (Delivered).' });
-          setSelectedOrder((prev) => prev ? { ...prev, status: 'delivered' } : null);
+          const targetOrderId = activeOrder.id;
+          setSelectedOrder((prev) =>
+            prev && prev.id === targetOrderId ? { ...prev, status: 'delivered' } : prev,
+          );
         }
         await queryClient.invalidateQueries({ queryKey: ['admin-orders'] });
       }
@@ -249,19 +363,21 @@ export default function OrdersTab() {
     if (!confirmed) return;
     setIsMarkingDelivered(true);
     try {
-      const { data: { session: statusSession } } = await supabase.auth.getSession();
-      const res = await fetch(`${API_URL}/admin/orders/${orderId}/status`, {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json', ...(statusSession?.access_token ? { Authorization: `Bearer ${statusSession.access_token}` } : {}) },
-        body: JSON.stringify({ status: 'delivered' }),
-        signal: AbortSignal.timeout(15000),
-      });
+      const res = await apiFetch(
+        `/admin/orders/${orderId}/status`,
+        {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ status: 'delivered' }),
+        },
+        15000,
+      );
       const result = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(result.error || result.message || 'Gagal mengubah status pesanan');
       toast.add({ type: 'success', title: 'Pesanan berhasil ditandai Selesai (Delivered)' });
-      if (selectedOrder) {
-        setSelectedOrder({ ...selectedOrder, status: 'delivered' });
-      }
+      setSelectedOrder((prev) =>
+        prev && prev.id === orderId ? { ...prev, status: 'delivered' } : prev,
+      );
       await queryClient.invalidateQueries({ queryKey: ['admin-orders'] });
     } catch (error: unknown) {
       await queryClient.invalidateQueries({ queryKey: ['admin-orders'] });
@@ -285,19 +401,21 @@ export default function OrdersTab() {
     if (!confirmed) return;
     setIsRejectingCancel(true);
     try {
-      const { data: { session: rejectSession } } = await supabase.auth.getSession();
-      const res = await fetch(`${API_URL}/admin/orders/${orderId}/status`, {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json', ...(rejectSession?.access_token ? { Authorization: `Bearer ${rejectSession.access_token}` } : {}) },
-        body: JSON.stringify({ status: 'paid' }),
-        signal: AbortSignal.timeout(15000),
-      });
+      const res = await apiFetch(
+        `/admin/orders/${orderId}/status`,
+        {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ status: 'paid' }),
+        },
+        15000,
+      );
       const result = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(result.error || result.message || 'Gagal menolak permintaan pembatalan');
       toast.add({ type: 'success', title: 'Permintaan pembatalan ditolak. Pesanan kembali berstatus Dibayar.' });
-      if (selectedOrder) {
-        setSelectedOrder({ ...selectedOrder, status: 'paid' });
-      }
+      setSelectedOrder((prev) =>
+        prev && prev.id === orderId ? { ...prev, status: 'paid' } : prev,
+      );
       await queryClient.invalidateQueries({ queryKey: ['admin-orders'] });
     } catch (error: unknown) {
       await queryClient.invalidateQueries({ queryKey: ['admin-orders'] });
@@ -321,25 +439,140 @@ export default function OrdersTab() {
     if (!confirmed) return;
     setIsCancelling(true);
     try {
-      const { data: { session: cancelSession } } = await supabase.auth.getSession();
-      const res = await fetch(`${API_URL}/admin/orders/${orderId}/status`, {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json', ...(cancelSession?.access_token ? { Authorization: `Bearer ${cancelSession.access_token}` } : {}) },
-        body: JSON.stringify({ status: 'cancelled' }),
-        signal: AbortSignal.timeout(15000),
-      });
+      const res = await apiFetch(
+        `/admin/orders/${orderId}/status`,
+        {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ status: 'cancelled' }),
+        },
+        15000,
+      );
       const result = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(result.error || result.message || 'Gagal membatalkan pesanan');
       toast.add({ type: 'success', title: 'Pesanan berhasil dibatalkan' });
-      if (selectedOrder) {
-        setSelectedOrder({ ...selectedOrder, status: 'cancelled' });
-      }
+      setSelectedOrder((prev) =>
+        prev && prev.id === orderId ? { ...prev, status: 'cancelled' } : prev,
+      );
       await queryClient.invalidateQueries({ queryKey: ['admin-orders'] });
     } catch (error: unknown) {
       await queryClient.invalidateQueries({ queryKey: ['admin-orders'] });
       toast.add({ type: 'error', title: error instanceof Error ? error.message : 'Gagal membatalkan pesanan' });
     } finally {
       setIsCancelling(false);
+    }
+  };
+
+  const handleSimulatePayment = async (orderId: string, status: 'settlement' | 'refund') => {
+    if (isSimulatingMock) return;
+    setIsSimulatingMock(true);
+    try {
+      const payload: { order_id: string; status: 'settlement' | 'refund'; payment_type?: string } = {
+        order_id: orderId,
+        status,
+      };
+      if (status !== 'refund') {
+        payload.payment_type = 'qris';
+      }
+      const res = await apiFetch(
+        '/payment/mock/simulate',
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload),
+        },
+        15000,
+      );
+      const result = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(result.error || result.message || 'Gagal simulasi pembayaran lokal');
+      const expectedStatus = status === 'settlement' ? 'paid' : 'refunded';
+      const returnedStatus =
+        typeof result.status === 'string' && result.status.trim()
+          ? result.status.trim().toLowerCase()
+          : '';
+      const resolvedStatus = returnedStatus || expectedStatus;
+      if (returnedStatus && returnedStatus !== expectedStatus) {
+        toast.add({
+          type: 'warning',
+          title: result.message || `Status pesanan tetap "${getStatusLabel(resolvedStatus)}".`,
+        });
+      } else {
+        toast.add({
+          type: 'success',
+          title: status === 'settlement' ? 'Simulasi pembayaran lunas berhasil!' : 'Simulasi refund berhasil!',
+        });
+      }
+      setSelectedOrder((prev) =>
+        prev && prev.id === orderId ? { ...prev, status: resolvedStatus } : prev,
+      );
+      await queryClient.invalidateQueries({ queryKey: ['admin-orders'] });
+    } catch (err: unknown) {
+      toast.add({ type: 'error', title: err instanceof Error ? err.message : 'Simulasi pembayaran gagal' });
+    } finally {
+      setIsSimulatingMock(false);
+    }
+  };
+
+  const handleAdvanceMockShipment = async (
+    orderId: string,
+    status: 'in_transit' | 'dropping_off' | 'delivered',
+  ) => {
+    if (isSimulatingMock) return;
+    setIsSimulatingMock(true);
+    try {
+      const res = await apiFetch(
+        '/biteship/mock/advance',
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ orderId, status }),
+        },
+        15000,
+      );
+      const result = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(result.error || result.message || 'Gagal memajukan status pengiriman mock');
+      toast.add({ type: 'success', title: `Status pengiriman mock diperbarui: ${status}` });
+      if (status === 'delivered') {
+        setSelectedOrder((prev) =>
+          prev && prev.id === orderId ? { ...prev, status: 'delivered' } : prev,
+        );
+      }
+      if (
+        trackingData &&
+        activeOrder?.id === orderId &&
+        activeOrder.tracking_number &&
+        activeOrder.shipping_courier?.trim()
+      ) {
+        try {
+          const trackRes = await apiFetch(
+            '/biteship/tracking',
+            {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                resi: activeOrder.tracking_number,
+                courier: activeOrder.shipping_courier.trim(),
+              }),
+            },
+            20000,
+          );
+          const trackJson = await trackRes.json().catch(() => ({}));
+          if (trackRes.ok && trackJson.success && Array.isArray(trackJson.history)) {
+            setTrackingData(trackJson.history);
+          } else {
+            setTrackingData(null);
+          }
+        } catch {
+          setTrackingData(null);
+        }
+      } else {
+        setTrackingData(null);
+      }
+      await queryClient.invalidateQueries({ queryKey: ['admin-orders'] });
+    } catch (err: unknown) {
+      toast.add({ type: 'error', title: err instanceof Error ? err.message : 'Gagal update kurir mock' });
+    } finally {
+      setIsSimulatingMock(false);
     }
   };
 
@@ -395,7 +628,7 @@ export default function OrdersTab() {
       <div className="border rounded-md overflow-hidden -mx-3 sm:mx-0">
         {/* Mobile card view */}
         <div className="md:hidden divide-y">
-          {isLoading ? (
+          {isLoading || (isClampingPage && orders.length === 0 && totalOrders > 0) ? (
             <div className="flex flex-col items-center justify-center h-32">
               <Loader2 className="w-6 h-6 animate-spin text-gray-400 mb-2" />
               <p className="text-sm text-gray-500">Memuat data pesanan...</p>
@@ -473,7 +706,7 @@ export default function OrdersTab() {
             </TableRow>
           </TableHeader>
           <TableBody>
-            {isLoading ? (
+            {isLoading || (isClampingPage && orders.length === 0 && totalOrders > 0) ? (
               <TableRow>
                 <TableCell colSpan={7} className="text-center h-32">
                   <Loader2 className="w-6 h-6 animate-spin mx-auto text-gray-400 mb-2" />
@@ -550,21 +783,21 @@ export default function OrdersTab() {
       {!isLoading && totalOrders > ITEMS_PER_PAGE && (
         <div className="flex flex-col sm:flex-row items-center justify-between gap-3 border-t pt-4 mt-4">
           <p className="text-xs sm:text-sm text-gray-500">
-            Menampilkan {((currentPage - 1) * ITEMS_PER_PAGE) + 1}–{Math.min(currentPage * ITEMS_PER_PAGE, totalOrders)} dari {totalOrders.toLocaleString('id-ID')} pesanan
+            Menampilkan {((safePage - 1) * ITEMS_PER_PAGE) + 1}–{Math.min(safePage * ITEMS_PER_PAGE, totalOrders)} dari {totalOrders.toLocaleString('id-ID')} pesanan
           </p>
           <div className="flex items-center gap-1 sm:gap-2">
             <button
               type="button"
               aria-label="Halaman sebelumnya"
-              onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
-              disabled={currentPage === 1}
+              onClick={() => setCurrentPage((p) => Math.max(1, Math.min(p, totalPages) - 1))}
+              disabled={safePage <= 1}
               className="flex items-center gap-1 rounded-lg border px-2 sm:px-3 py-1.5 text-xs sm:text-sm font-medium text-gray-700 transition-colors hover:bg-gray-50 disabled:cursor-not-allowed disabled:opacity-40"
             >
               <ChevronLeft className="h-4 w-4" /> <span className="hidden sm:inline">Sebelumnya</span>
             </button>
             <div className="flex items-center gap-1">
               {Array.from({ length: totalPages }, (_, i) => i + 1)
-                .filter((page) => page === 1 || page === totalPages || Math.abs(page - currentPage) <= 1)
+                .filter((page) => page === 1 || page === totalPages || Math.abs(page - safePage) <= 1)
                 .reduce<(number | string)[]>((acc, page, idx, arr) => {
                   if (idx > 0 && page - (arr[idx - 1] as number) > 1) acc.push('...');
                   acc.push(page);
@@ -579,7 +812,7 @@ export default function OrdersTab() {
                       type="button"
                       onClick={() => setCurrentPage(page)}
                       className={`h-8 w-8 rounded-lg text-xs sm:text-sm font-medium transition-colors ${
-                        currentPage === page
+                        safePage === page
                           ? 'bg-amber-600 text-white'
                           : 'text-gray-600 hover:bg-gray-100'
                       }`}
@@ -592,8 +825,8 @@ export default function OrdersTab() {
             <button
               type="button"
               aria-label="Halaman selanjutnya"
-              onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
-              disabled={currentPage === totalPages}
+              onClick={() => setCurrentPage((p) => Math.min(totalPages, Math.min(p, totalPages) + 1))}
+              disabled={safePage >= totalPages}
               className="flex items-center gap-1 rounded-lg border px-2 sm:px-3 py-1.5 text-xs sm:text-sm font-medium text-gray-700 transition-colors hover:bg-gray-50 disabled:cursor-not-allowed disabled:opacity-40"
             >
               <span className="hidden sm:inline">Selanjutnya</span> <ChevronRight className="h-4 w-4" />
@@ -682,6 +915,44 @@ export default function OrdersTab() {
                     Lacak Paket
                   </Button>
                 )}
+                {IS_MOCK_PAYMENT && activeOrder.status?.toLowerCase() === 'pending' && (
+                  <Button
+                    type="button"
+                    onClick={() => void handleSimulatePayment(activeOrder.id, 'settlement')}
+                    disabled={isSimulatingMock}
+                    variant="outline"
+                    className="border-emerald-200 text-emerald-700 hover:bg-emerald-50 gap-2 font-semibold"
+                  >
+                    {isSimulatingMock ? <Loader2 className="w-4 h-4 animate-spin" /> : <CreditCard className="w-4 h-4" />}
+                    Simulasi Lunas
+                  </Button>
+                )}
+                {IS_MOCK_PAYMENT && isOrderPaid(activeOrder.status) && (
+                  <Button
+                    type="button"
+                    onClick={() => void handleSimulatePayment(activeOrder.id, 'refund')}
+                    disabled={isSimulatingMock}
+                    variant="outline"
+                    className="border-purple-200 text-purple-700 hover:bg-purple-50 gap-2 font-semibold"
+                  >
+                    {isSimulatingMock ? <Loader2 className="w-4 h-4 animate-spin" /> : <CreditCard className="w-4 h-4" />}
+                    Simulasi Refund
+                  </Button>
+                )}
+                {IS_MOCK_SHIPPING &&
+                  activeOrder.status?.toLowerCase() === 'shipped' &&
+                  Boolean(activeOrder.biteship_order_id && activeOrder.tracking_number) && (
+                  <Button
+                    type="button"
+                    onClick={() => void handleAdvanceMockShipment(activeOrder.id, 'in_transit')}
+                    disabled={isSimulatingMock}
+                    variant="outline"
+                    className="border-amber-200 text-amber-700 hover:bg-amber-50 gap-2 font-semibold"
+                  >
+                    {isSimulatingMock ? <Loader2 className="w-4 h-4 animate-spin" /> : <Truck className="w-4 h-4" />}
+                    Simulasi In Transit
+                  </Button>
+                )}
                 {activeOrder.status?.toLowerCase() === 'shipped' && (
                   <Button
                     type="button"
@@ -725,13 +996,15 @@ export default function OrdersTab() {
                 <div className="border rounded-xl p-4 bg-white">
                   <h4 className="text-xs font-bold text-gray-400 uppercase tracking-wider mb-3">Item Produk</h4>
                   <div className="divide-y">
-                    {activeOrder.order_items.map((item) => (
+                    {activeOrder.order_items.map((item) => {
+                      const itemImage = item.produk_varian?.img || item.product_image;
+                      return (
                       <div key={item.id} className="py-3 flex flex-col sm:flex-row sm:justify-between sm:items-center gap-2 text-sm">
                         <div className="flex items-center gap-3">
                           <div className="relative w-12 h-12 rounded-md bg-gray-100 border border-gray-200 flex items-center justify-center overflow-hidden shrink-0">
-                            {item.produk_varian?.img ? (
+                            {itemImage ? (
                               <Image
-                                src={item.produk_varian.img}
+                                src={itemImage}
                                 alt={item.product_name || 'Produk'}
                                 fill
                                 sizes="48px"
@@ -750,7 +1023,8 @@ export default function OrdersTab() {
                           <p className="font-semibold text-gray-900">{item.qty} x Rp {item.price.toLocaleString('id-ID')}</p>
                         </div>
                       </div>
-                    ))}
+                      );
+                    })}
                   </div>
                 </div>
               )}

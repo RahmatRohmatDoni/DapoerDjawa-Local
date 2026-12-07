@@ -6,8 +6,7 @@ import Link from 'next/link';
 import { Loader2, ShoppingCart, Sparkles, TrendingUp } from 'lucide-react';
 import { useQueryClient } from '@tanstack/react-query';
 
-import { supabase } from '@/lib/supabase';
-import { API_URL, fetchWithTimeout, safeJson } from '@/lib/api';
+import { apiFetch, safeJson } from '@/lib/api';
 import { toast } from '@/components/ui/toast';
 import { useCartModal } from '@/components/ui/AddToCartModal';
 
@@ -51,8 +50,8 @@ export default function CartBundlingSuggestion({ cartProductNames, userId }: Car
     const fetchSuggestions = async () => {
       setIsLoading(true);
       try {
-        const res = await fetchWithTimeout(
-          `${API_URL}/analytics/recommendations/batch`,
+        const res = await apiFetch(
+          '/analytics/recommendations/batch',
           {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
@@ -93,31 +92,18 @@ export default function CartBundlingSuggestion({ cartProductNames, userId }: Car
 
     setAddingItemId(suggestion.variantId);
     try {
-      const { data: existingItem } = await supabase
-        .from('cart_items')
-        .select('id, qty')
-        .eq('user_id', userId)
-        .eq('variant_id', suggestion.variantId)
-        .maybeSingle();
-
-      if (existingItem) {
-        if (existingItem.qty + 1 > suggestion.stok) {
-          toast.add({ type: 'error', title: 'Stok Tidak Cukup', description: `Stok ${suggestion.name} tersisa ${suggestion.stok - existingItem.qty} pcs lagi.` });
-          return;
-        }
-        const { error } = await supabase
-          .from('cart_items')
-          .update({ qty: existingItem.qty + 1 })
-          .eq('id', existingItem.id)
-          .eq('user_id', userId);
-        if (error) throw error;
-      } else {
-        const { error } = await supabase.from('cart_items').insert([{
-          user_id: userId,
+      const res = await apiFetch('/cart/items', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
           variant_id: suggestion.variantId,
           qty: 1,
-        }]);
-        if (error) throw error;
+        }),
+      });
+      const result = await safeJson<{ error?: string; message?: string }>(res);
+      if (!res.ok) {
+        toast.add({ type: 'error', title: 'Gagal', description: result.error || result.message || 'Gagal menambahkan produk ke keranjang.' });
+        return;
       }
 
       await queryClient.invalidateQueries({ queryKey: ['cart'] });

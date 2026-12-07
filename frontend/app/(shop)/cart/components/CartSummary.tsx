@@ -5,8 +5,7 @@ import { z } from 'zod';
 import { Loader2 } from 'lucide-react';
 import { useMutation } from '@tanstack/react-query';
 
-import { supabase } from '@/lib/supabase';
-import { API_URL, fetchWithTimeout, safeJson } from '@/lib/api';
+import { apiFetch, safeJson } from '@/lib/api';
 import { Button } from '@/components/ui/button';
 import { toast } from '@/components/ui/toast';
 
@@ -60,14 +59,9 @@ export default function CartSummary({ subtotal, cartCount, isCartLoading, onChec
     const controller = new AbortController();
     const timer = setTimeout(async () => {
       try {
-        const { data: { session } } = await supabase.auth.getSession();
-        if (!session?.access_token) return;
-        const res = await fetchWithTimeout(
-          `${API_URL}/orders/validate-promo?code=${encodeURIComponent(appliedPromo.code)}&subtotal=${subtotal}`,
-          {
-            headers: { Authorization: `Bearer ${session.access_token}` },
-            signal: controller.signal,
-          },
+        const res = await apiFetch(
+          `/orders/validate-promo?code=${encodeURIComponent(appliedPromo.code)}&subtotal=${subtotal}`,
+          { signal: controller.signal },
           15000,
         );
         const result = await safeJson<{
@@ -118,12 +112,9 @@ export default function CartSummary({ subtotal, cartCount, isCartLoading, onChec
 
   const checkPromoMutation = useMutation({
     mutationFn: async (code: string) => {
-      const { data: { session } } = await supabase.auth.getSession();
-      if (!session?.access_token) throw new Error('Silakan login terlebih dahulu.');
-
-      const res = await fetchWithTimeout(
-        `${API_URL}/orders/validate-promo?code=${encodeURIComponent(code)}&subtotal=${subtotal}`,
-        { headers: { Authorization: `Bearer ${session.access_token}` } },
+      const res = await apiFetch(
+        `/orders/validate-promo?code=${encodeURIComponent(code)}&subtotal=${subtotal}`,
+        { method: 'GET' },
         15000,
       );
       const result = await safeJson<{

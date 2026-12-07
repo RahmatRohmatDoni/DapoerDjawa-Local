@@ -1,104 +1,91 @@
-import { BadRequestException, Injectable, InternalServerErrorException, Logger } from '@nestjs/common';
+import { Injectable, InternalServerErrorException, Logger } from '@nestjs/common';
+import { Prisma } from '@prisma/client';
+import { PrismaService } from '../../prisma/prisma.service';
 
-import { SupabaseService } from '../../config/supabase.config';
-
-const ALLOWED_ENTITY_TYPES = new Set(['order', 'product', 'admin', 'promo', 'banner']);
-const MAX_DETAILS_JSON_BYTES = 8192;
-
-export interface AuditLogEntry {
-  user_id: string;
-  user_email: string;
-  user_role: string;
+export interface AuditLogInput {
+  userId: string;
+  userEmail: string;
+  userRole: string;
   action: string;
-  entity_type: string;
-  entity_id?: string;
+  entityType: 'order' | 'product' | 'admin' | 'promo' | 'banner';
+  entityId?: string;
   details?: Record<string, unknown>;
 }
 
-function sanitizeDetails(details?: Record<string, unknown>): Record<string, unknown> {
-  if (!details || typeof details !== 'object') return {};
-  try {
-    const serialized = JSON.stringify(details);
-    if (serialized.length <= MAX_DETAILS_JSON_BYTES) {
-      return JSON.parse(serialized) as Record<string, unknown>;
-    }
-    return {
-      _truncated: true,
-      preview: serialized.slice(0, 1024),
-    };
-  } catch {
-    return { _unserializable: true };
-  }
-}
+const VALID_ENTITY_TYPES = new Set(['order', 'product', 'admin', 'promo', 'banner']);
+const MAX_DETAILS_SIZE = 8192;
 
 @Injectable()
 export class AuditService {
   private readonly logger = new Logger(AuditService.name);
 
-  constructor(private readonly supabaseService: SupabaseService) {}
+  constructor(private readonly prisma: PrismaService) {}
 
-  /** Fire-and-forget audit log - never throws, never blocks the caller */
-  async log(entry: AuditLogEntry): Promise<void> {
+  private sanitizeDetails(details?: Record<string, unknown>): Prisma.InputJsonValue {
+    if (!details || typeof details !== 'object') return {};
     try {
-      const safeDetails = sanitizeDetails(entry.details);
-      const { error } = await this.supabaseService.adminClient
-        .from('audit_logs')
-        .insert({
-          user_id: entry.user_id,
-          user_email: entry.user_email,
-          user_role: entry.user_role,
-          action: entry.action,
-          entity_type: entry.entity_type,
-          entity_id: entry.entity_id || null,
-          details: safeDetails,
-        });
-
-      if (error) {
-        this.logger.error(`Failed to write audit log: ${error.message}`);
+      const json = JSON.stringify(details);
+      if (json.length <= MAX_DETAILS_SIZE) {
+        return JSON.parse(json) as Prisma.InputJsonValue;
       }
-    } catch (err) {
-      this.logger.error('Audit log write failed', err instanceof Error ? err.message : err);
+      return { _truncated: true, preview: json.slice(0, 500) };
+    } catch {
+      return { _unserializable: true };
     }
   }
 
-  async getLogs(options: {
-    page?: number;
-    limit?: number;
-    entity_type?: string;
-  }) {
-    const page = Math.max(1, Math.floor(Number(options.page) || 1));
-    const limit = Math.min(100, Math.max(1, Math.floor(Number(options.limit) || 50)));
-    const offset = (page - 1) * limit;
-
-    const normalizedEntityType = options.entity_type?.trim().toLowerCase();
-    if (normalizedEntityType && !ALLOWED_ENTITY_TYPES.has(normalizedEntityType)) {
-      throw new BadRequestException(
-        `Tipe entitas audit tidak valid. Pilihan: ${Array.from(ALLOWED_ENTITY_TYPES).join(', ')}`,
-      );
+  async log(input: AuditLogInput): Promise<void> {
+    try {
+      await this.prisma.auditLog.create({
+        data: {
+          user_id: input.userId,
+          user_email: input.userEmail,
+          user_role: input.userRole,
+          action: input.action,
+          entity_type: input.entityType,
+          entity_id: input.entityId ?? null,
+          details: this.sanitizeDetails(input.details),
+        },
+      });
+    } catch (err) {
+      this.logger.error('Unexpected error writing audit log', err);
     }
+  }
 
-    let query = this.supabaseService.adminClient
-      .from('audit_logs')
-      .select('*', { count: 'exact' })
-      .order('created_at', { ascending: false })
-      .range(offset, offset + limit - 1);
+  async getLogs(params: { page?: number; limit?: number; entity_type?: string; entityType?: string }) {
+    const rawPage = Number(params.page);
+    const rawLimit = Number(params.limit);
+    const page = Number.isFinite(rawPage) && rawPage >= 1 ? Math.floor(rawPage) : 1;
+    const limit = Number.isFinite(rawLimit) && rawLimit >= 1 ? Math.min(Math.floor(rawLimit), 100) : 50;
+    const skip = (page - 1) * limit;
 
-    if (normalizedEntityType) {
-      query = query.eq('entity_type', normalizedEntityType);
-    }
+    const entityFilter = params.entity_type || params.entityType;
+    const where =
+      entityFilter && VALID_ENTITY_TYPES.has(entityFilter)
+        ? { entity_type: entityFilter }
+        : undefined;
 
-    const { data, error, count } = await query;
-    if (error) {
-      this.logger.error(`Failed to fetch audit logs: ${error.message}`);
+    try {
+      const [data, total] = await this.prisma.$transaction([
+        this.prisma.auditLog.findMany({
+          where,
+          orderBy: { created_at: 'desc' },
+          skip,
+          take: limit,
+        }),
+        this.prisma.auditLog.count({ where }),
+      ]);
+
+      return {
+        data,
+        total,
+        page,
+        limit,
+        totalPages: Math.ceil(total / limit) || 1,
+      };
+    } catch (err) {
+      this.logger.error('Failed to fetch audit logs:', err);
       throw new InternalServerErrorException('Gagal memuat log audit');
     }
-
-    return {
-      data: data || [],
-      total: count || 0,
-      page,
-      limit,
-      totalPages: Math.ceil((count || 0) / limit),
-    };
   }
 }

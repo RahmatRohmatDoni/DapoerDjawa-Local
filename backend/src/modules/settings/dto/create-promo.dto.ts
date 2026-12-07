@@ -1,5 +1,5 @@
 import { Transform } from 'class-transformer';
-import { IsBoolean, IsDateString, IsIn, IsInt, IsNotEmpty, IsNumber, IsOptional, IsString, Matches, MaxLength, Min, ValidateIf } from 'class-validator';
+import { IsBoolean, IsDateString, IsIn, IsInt, IsNotEmpty, IsNumber, IsOptional, IsString, Matches, Max, MaxLength, Min, ValidateIf } from 'class-validator';
 
 export class CreatePromoDto {
   @Transform(({ value }) => (typeof value === 'string' ? value.trim().toUpperCase() : value))
@@ -15,27 +15,31 @@ export class CreatePromoDto {
 
   @IsNumber({ allowNaN: false, allowInfinity: false })
   @Min(1, { message: 'Nilai diskon minimal 1' })
+  @Max(999_999_999, { message: 'Nilai diskon maksimal Rp999.999.999' })
   discount_value!: number;
 
   @IsOptional()
   @ValidateIf((_o, v) => v !== null)
   @IsNumber({ allowNaN: false, allowInfinity: false })
-  @Min(0)
+  @Min(1, { message: 'Maksimal diskon minimal 1' })
+  @Max(999_999_999, { message: 'Maksimal diskon maksimal Rp999.999.999' })
   max_discount?: number | null;
 
   @IsOptional()
   @ValidateIf((_o, v) => v !== null)
   @IsNumber({ allowNaN: false, allowInfinity: false })
   @Min(0)
+  @Max(999_999_999, { message: 'Minimum belanja maksimal Rp999.999.999' })
   min_order_value?: number | null;
 
   @IsOptional()
   @ValidateIf((_o, v) => v !== null)
   @IsInt({ message: 'Batas penggunaan harus berupa bilangan bulat' })
   @Min(1)
+  @Max(1_000_000, { message: 'Batas penggunaan maksimal 1.000.000' })
   usage_limit?: number | null;
 
-  @IsOptional()
+  @ValidateIf((_o, v) => v !== undefined)
   @IsBoolean()
   is_active?: boolean;
 

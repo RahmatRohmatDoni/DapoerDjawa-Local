@@ -1,423 +1,482 @@
-import * as crypto from 'crypto';
-
-import { BadRequestException, ConflictException, Injectable, Logger, OnModuleDestroy, OnModuleInit, Optional } from '@nestjs/common';
-
-import { SupabaseService } from '../../config/supabase.config';
-import { ShippingRate } from '../../types';
+import * as crypto from 'node:crypto';
+import {
+  BadRequestException,
+  ConflictException,
+  Inject,
+  Injectable,
+  InternalServerErrorException,
+  Logger,
+  NotFoundException,
+  OnModuleDestroy,
+  OnModuleInit,
+  Optional,
+  forwardRef,
+} from '@nestjs/common';
+import { PrismaService } from '../../prisma/prisma.service';
+import { EventsService } from '../../common/events/events.service';
 import { restorePromoUsage } from '../../common/utils/promo.util';
 import { PaymentService } from '../payment/payment.service';
 import { ShippingService } from '../shipping/shipping.service';
 import { FinalizeOrderDto } from './dto/finalize-order.dto';
 
-/** Shape returned by Supabase join on cart_items → produk_varian */
-interface CartVariantJoin {
-  price: number;
-  ukuran: string | null;
-  img: string | null;
-  stok: number;
-  produk?: {
-    nama_produk: string;
-  };
+const DRAFT_TTL_MINUTES = 30;
+const CLEANUP_INTERVAL_MS = 5 * 60 * 1000;
+const TOPLES_DIAMETER = 9;
+const BASE_KARDUS_GR = 100;
+const BUBBLE_PER_TOPLES_GR = 30;
+const STACK_THRESHOLD = 4;
+const MAX_LAYERS = 2;
+const GAP = 1;
+const PADDING = 4;
+
+function normalizeStr(s: string): string {
+  return (s || '').toLowerCase().replace(/[^a-z0-9]/g, '');
 }
-
-/** Shape returned by Supabase join on order_items → produk_varian */
-interface OrderVariantJoin {
-  berat: number;
-  tinggi: number;
-  diameter: number;
-}
-
-// --- Packaging dimension constants ---
-const TOPLES_DIAMETER = 9;      // cm
-const GAP = 1;                  // cm between jars
-const PADDING = 4;              // cm kardus padding per axis
-const BASE_KARDUS_GR = 100;     // grams base box weight
-const BUBBLE_PER_TOPLES_GR = 30; // grams bubble wrap per jar
-const MAX_LAYERS = 2;           // max stacking layers
-const STACK_THRESHOLD = 4;      // jars before stacking
-
-const DRAFT_ORDER_TTL_MINUTES = 30;
-const DRAFT_CLEANUP_INTERVAL_MS = 5 * 60 * 1000;
 
 @Injectable()
 export class OrdersService implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(OrdersService.name);
-  private cleanupTimer: ReturnType<typeof setInterval> | null = null;
-  private bootCleanupTimer: ReturnType<typeof setTimeout> | null = null;
-  private isCleaningUp = false;
+  private initialCleanupTimer?: ReturnType<typeof setTimeout>;
+  private cleanupTimer?: ReturnType<typeof setInterval>;
 
   constructor(
-    private supabaseService: SupabaseService,
-    private shippingService: ShippingService,
-    @Optional() private paymentService?: PaymentService,
+    private readonly prisma: PrismaService,
+    private readonly shippingService: ShippingService,
+    private readonly eventsService: EventsService,
+    @Optional()
+    @Inject(forwardRef(() => PaymentService))
+    private readonly paymentService?: PaymentService,
   ) {}
 
   onModuleInit(): void {
-    this.bootCleanupTimer = setTimeout(() => {
-      void this.cleanupExpiredDraftOrders().catch((err) => {
-        this.logger.warn(`Initial draft cleanup failed: ${err instanceof Error ? err.message : String(err)}`);
-      });
+    this.initialCleanupTimer = setTimeout(() => {
+      void this.cleanupExpiredDraftOrders();
     }, 5000);
-    this.bootCleanupTimer.unref?.();
+    this.initialCleanupTimer.unref?.();
 
     this.cleanupTimer = setInterval(() => {
-      void this.cleanupExpiredDraftOrders().catch((err) => {
-        this.logger.warn(`Periodic draft cleanup failed: ${err instanceof Error ? err.message : String(err)}`);
-      });
-    }, DRAFT_CLEANUP_INTERVAL_MS);
+      void this.cleanupExpiredDraftOrders();
+    }, CLEANUP_INTERVAL_MS);
     this.cleanupTimer.unref?.();
   }
 
   onModuleDestroy(): void {
-    if (this.bootCleanupTimer) {
-      clearTimeout(this.bootCleanupTimer);
-      this.bootCleanupTimer = null;
-    }
-    if (this.cleanupTimer) {
-      clearInterval(this.cleanupTimer);
-      this.cleanupTimer = null;
-    }
+    if (this.initialCleanupTimer) clearTimeout(this.initialCleanupTimer);
+    if (this.cleanupTimer) clearInterval(this.cleanupTimer);
   }
 
-  async cleanupExpiredDraftOrders(ttlMinutes = DRAFT_ORDER_TTL_MINUTES): Promise<{ cleaned: number }> {
-    if (this.isCleaningUp) {
-      this.logger.debug('Draft cleanup already in progress; skipping overlapping run');
-      return { cleaned: 0 };
-    }
-    this.isCleaningUp = true;
+  async cleanupExpiredDraftOrders(): Promise<number> {
     try {
-      const supabase = this.supabaseService.adminClient;
-      const cutoffIso = new Date(Date.now() - ttlMinutes * 60 * 1000).toISOString();
-
-      const { data: expiredDrafts, error } = await supabase
-        .from('orders')
-        .select('id, promo_code, discount')
-        .eq('status', 'draft')
-        .lt('created_at', cutoffIso)
-        .limit(50);
-
-      if (error) {
-        this.logger.warn(`Failed to query expired draft orders: ${error.message}`);
-        return { cleaned: 0 };
-      }
-      if (!expiredDrafts?.length) {
-        return { cleaned: 0 };
-      }
+      const cutoff = new Date(Date.now() - DRAFT_TTL_MINUTES * 60 * 1000);
+      const expiredDrafts = await this.prisma.order.findMany({
+        where: {
+          status: 'draft',
+          created_at: { lt: cutoff },
+        },
+        include: { order_items: true },
+        take: 50,
+      });
 
       let cleaned = 0;
       for (const draft of expiredDrafts) {
-        const { data: cancelled, error: cancelErr } = await supabase
-          .from('orders')
-          .update({ status: 'cancelled' })
-          .eq('id', draft.id)
-          .eq('status', 'draft')
-          .select('id')
-          .single();
+        try {
+          const cancelled = await this.prisma.$transaction(async (tx) => {
+            const updated = await tx.order.updateMany({
+              where: { id: draft.id, status: 'draft' },
+              data: { status: 'cancelled' },
+            });
+            if (updated.count === 0) return false;
 
-        if (cancelErr || !cancelled) continue;
-
-        const { data: items } = await supabase
-          .from('order_items')
-          .select('variant_id, qty')
-          .eq('order_id', draft.id);
-
-        if (items?.length) {
-          for (const item of items) {
-            if (!item.variant_id || !item.qty) continue;
-            try {
-              const { error: restoreErr } = await supabase.rpc('restore_stock', {
-                p_variant_id: item.variant_id,
-                p_qty: Number(item.qty),
+            for (const item of draft.order_items) {
+              if (!item.variant_id) continue;
+              await tx.produkVarian.updateMany({
+                where: { id: item.variant_id },
+                data: { stok: { increment: item.qty } },
               });
-              if (restoreErr) {
-                this.logger.error(`Draft TTL cleanup failed to restore stock for variant ${item.variant_id}: ${restoreErr.message}`);
-              }
-            } catch (err) {
-              this.logger.error(
-                `Draft TTL cleanup exception restoring stock for variant ${item.variant_id}: ${err instanceof Error ? err.message : String(err)}`,
-              );
             }
+
+            if (draft.promo_code) {
+              await restorePromoUsage(tx, draft.promo_code, this.logger);
+            }
+            return true;
+          });
+
+          if (cancelled) {
+            cleaned++;
+            this.eventsService.emitOrderUpdate(draft.id, draft.user_id, 'cancelled');
           }
+        } catch (err) {
+          this.logger.error(`Gagal membersihkan draft order ${draft.id}:`, err);
         }
-
-        const normalizedPromo = typeof draft.promo_code === 'string' ? draft.promo_code.trim().toUpperCase() : '';
-        if (normalizedPromo && Number(draft.discount) > 0) {
-          await restorePromoUsage(supabase, normalizedPromo);
-        }
-
-        cleaned++;
       }
 
       if (cleaned > 0) {
-        this.logger.log(`Cleaned up ${cleaned} expired draft order(s) older than ${ttlMinutes}m`);
+        this.logger.log(`Draft cleanup: membatalkan ${cleaned} draft order kedaluwarsa.`);
       }
-
-      return { cleaned };
-    } finally {
-      this.isCleaningUp = false;
+      return cleaned;
+    } catch (err) {
+      this.logger.warn(`Draft cleanup dilewati sementara: ${err instanceof Error ? err.message : String(err)}`);
+      return 0;
     }
   }
 
-  async validatePromo(code: string, subtotal: number) {
-    const trimmedCode = typeof code === 'string' ? code.trim() : '';
-    if (!trimmedCode) throw new BadRequestException('Kode promo harus diisi.');
-    if (trimmedCode.length > 50) throw new BadRequestException('Kode promo maksimal 50 karakter.');
-    if (!Number.isFinite(subtotal) || subtotal <= 0) {
-      throw new BadRequestException('Subtotal harus lebih dari 0');
-    }
-    const supabase = this.supabaseService.adminClient;
-    const { data: promo, error } = await supabase
-      .from('promo_codes')
-      .select('code, discount_type, discount_value, max_discount, min_order_value, usage_limit, used_count, is_active, start_date, end_date')
-      .eq('code', trimmedCode.toUpperCase())
-      .maybeSingle();
-
-    if (error) {
-      this.logger.error('Promo validation error:', error.message);
-      throw new BadRequestException('Gagal memvalidasi promo.');
-    }
-    if (!promo) throw new BadRequestException('Kode promo tidak ditemukan.');
-    if (!promo.is_active) throw new BadRequestException('Kode promo sudah tidak aktif.');
-
-    const now = new Date();
-    if (promo.start_date && new Date(promo.start_date) > now)
-      throw new BadRequestException('Kode promo belum bisa digunakan saat ini.');
-    if (promo.end_date && new Date(promo.end_date) < now)
-      throw new BadRequestException('Kode promo sudah kadaluarsa.');
-    if (promo.usage_limit !== null && (promo.used_count || 0) >= promo.usage_limit)
-      throw new BadRequestException('Kuota promo sudah habis.');
-    if (promo.min_order_value && subtotal < promo.min_order_value)
-      throw new BadRequestException(`Minimal belanja untuk promo ini adalah Rp${new Intl.NumberFormat('id-ID').format(promo.min_order_value)}`);
-
-    let rawDiscount: number;
-    if (promo.discount_type === 'nominal') {
-      rawDiscount = Number(promo.discount_value) || 0;
-    } else {
-      rawDiscount = subtotal * ((Number(promo.discount_value) || 0) / 100);
-      if (promo.max_discount && rawDiscount > promo.max_discount) {
-        rawDiscount = Number(promo.max_discount);
-      }
-    }
-    const discountAmount = Math.min(Math.round(subtotal), Math.max(0, Math.round(rawDiscount)));
+  async getUserOrders(userId: string) {
+    const orders = await this.prisma.order.findMany({
+      where: { user_id: userId },
+      include: {
+        order_items: {
+          include: {
+            produk_varian: { select: { img: true } },
+          },
+        },
+      },
+      orderBy: { created_at: 'desc' },
+    });
 
     return {
+      success: true,
+      data: orders.map((o) => ({
+        ...o,
+        subtotal: Number(o.subtotal),
+        discount: Number(o.discount ?? 0),
+        shipping_cost: Number(o.shipping_cost ?? 0),
+        grand_total: Number(o.grand_total),
+        order_items: o.order_items.map((it) => ({
+          ...it,
+          price: Number(it.price),
+        })),
+      })),
+    };
+  }
+
+  async getUserOrderById(orderId: string, userId: string) {
+    const order = await this.prisma.order.findFirst({
+      where: { id: orderId, user_id: userId },
+      include: {
+        order_items: {
+          include: {
+            produk_varian: {
+              select: { berat: true, tinggi: true, diameter: true, img: true },
+            },
+          },
+        },
+      },
+    });
+
+    if (!order) {
+      throw new NotFoundException('Pesanan tidak ditemukan');
+    }
+
+    return {
+      success: true,
+      data: {
+        ...order,
+        subtotal: Number(order.subtotal),
+        discount: Number(order.discount ?? 0),
+        shipping_cost: Number(order.shipping_cost ?? 0),
+        grand_total: Number(order.grand_total),
+        order_items: order.order_items.map((it) => ({
+          ...it,
+          price: Number(it.price),
+          produk_varian: it.produk_varian
+            ? {
+                berat: it.produk_varian.berat,
+                tinggi: it.produk_varian.tinggi != null ? Number(it.produk_varian.tinggi) : 7,
+                diameter: it.produk_varian.diameter != null ? Number(it.produk_varian.diameter) : 9,
+                img: it.produk_varian.img,
+              }
+            : null,
+        })),
+      },
+    };
+  }
+
+  async validatePromo(code: string, subtotal: number) {
+    const cleanCode = (code || '').trim().toUpperCase();
+    if (!cleanCode || cleanCode.length > 50) {
+      throw new BadRequestException('Kode promo tidak valid');
+    }
+    if (!Number.isFinite(subtotal) || subtotal <= 0) {
+      throw new BadRequestException('Subtotal pesanan tidak valid');
+    }
+
+    const promo = await this.prisma.promoCode.findUnique({ where: { code: cleanCode } });
+    if (!promo || !promo.is_active) {
+      throw new BadRequestException('Kode promo tidak ditemukan atau tidak aktif');
+    }
+
+    const now = new Date();
+    if (promo.start_date && now < promo.start_date) {
+      throw new BadRequestException('Kode promo belum berlaku');
+    }
+    if (promo.end_date && now > promo.end_date) {
+      throw new BadRequestException('Kode promo sudah kedaluwarsa');
+    }
+    if (promo.usage_limit !== null && promo.used_count >= promo.usage_limit) {
+      throw new BadRequestException('Kuota kode promo sudah habis');
+    }
+
+    const minOrder = Number(promo.min_order_value ?? 0);
+    if (subtotal < minOrder) {
+      throw new BadRequestException(
+        `Minimal belanja Rp ${new Intl.NumberFormat('id-ID').format(minOrder)} untuk menggunakan kode promo ini`,
+      );
+    }
+
+    const discountValue = Number(promo.discount_value);
+    let discountAmount = 0;
+    if (promo.discount_type === 'nominal') {
+      discountAmount = discountValue;
+    } else {
+      discountAmount = Math.round((subtotal * discountValue) / 100);
+      if (promo.max_discount !== null) {
+        discountAmount = Math.min(discountAmount, Number(promo.max_discount));
+      }
+    }
+    discountAmount = Math.max(0, Math.min(Math.round(discountAmount), Math.round(subtotal)));
+
+    return {
+      success: true,
       valid: true,
       code: promo.code,
       discount_type: promo.discount_type,
-      discount_value: promo.discount_value,
-      max_discount: promo.max_discount,
+      discount_value: discountValue,
+      max_discount: promo.max_discount != null ? Number(promo.max_discount) : null,
+      min_order_value: minOrder,
       discount_amount: discountAmount,
     };
   }
 
-  /**
-   * Create a draft order from the user's cart, validate stock, apply promo, and clear cart.
-   * @param userId - Authenticated user ID
-   * @param promoCode - Optional promo code to apply for discount
-   * @returns Object with success flag and new order_id
-   */
   async checkout(userId: string, promoCode?: string) {
-    const supabase = this.supabaseService.adminClient;
+    const cleanPromo = promoCode ? promoCode.trim().toUpperCase() : null;
 
-    const { data: cartItems, error: cartError } = await supabase
-      .from('cart_items')
-      .select('id, qty, variant_id, produk_varian(price, ukuran, img, stok, produk(nama_produk))')
-      .eq('user_id', userId);
-
-    if (cartError) throw new BadRequestException('Gagal memuat keranjang.');
-    if (!cartItems?.length) throw new BadRequestException('Keranjang Anda kosong.');
-
-    // B-1: Validate stock (preliminary check - final atomic reservation below)
-    for (const item of cartItems) {
-      const variant = item.produk_varian as unknown as CartVariantJoin;
-      if (!variant) throw new BadRequestException('Varian produk tidak ditemukan');
-      const productName = variant.produk?.nama_produk || 'Produk';
-      const availableStock = Number(variant.stok ?? 0);
-      const requestedQty = Number(item.qty || 1);
-      if (availableStock < requestedQty) {
-        throw new BadRequestException(
-          `Stok "${productName}" (${variant.ukuran || 'Reguler'}) tidak mencukupi. Tersedia: ${availableStock}, diminta: ${requestedQty}.`,
-        );
+    const createdOrder = await this.prisma.$transaction(async (tx) => {
+      // Lock the user's cart rows to serialize concurrent checkout attempts
+      if (typeof tx.$executeRaw === 'function') {
+        await tx.$executeRaw`SELECT id FROM cart_items WHERE user_id = ${userId}::uuid FOR UPDATE`;
       }
-    }
 
-    // Atomic stock reservation: decrement stock at DB level to prevent TOCTOU race
-    const reservedItems: Array<{ variant_id: string; qty: number }> = [];
-    const rollbackReservedStock = async () => {
-      for (const reservedItem of reservedItems) {
-        try {
-          const { error: restoreErr } = await supabase.rpc('restore_stock', {
-            p_variant_id: reservedItem.variant_id,
-            p_qty: reservedItem.qty,
-          });
-          if (restoreErr) {
-            this.logger.error(`Failed to rollback stock for variant ${reservedItem.variant_id}: ${restoreErr.message}`);
-          }
-        } catch (err) {
-          this.logger.error(
-            `Exception rolling back stock for variant ${reservedItem.variant_id}: ${err instanceof Error ? err.message : String(err)}`,
+      const cartItems = await tx.cartItem.findMany({
+        where: { user_id: userId },
+        include: {
+          produk_varian: {
+            include: { produk: true },
+          },
+        },
+        orderBy: { created_at: 'asc' },
+      });
+
+      if (!cartItems.length) {
+        throw new BadRequestException('Keranjang belanja Anda kosong');
+      }
+
+      // Sort by variant_id before stock updates to prevent lock-order deadlocks
+      const sortedCartItems = [...cartItems].sort((a, b) =>
+        (a.variant_id ?? a.produk_varian.id).localeCompare(b.variant_id ?? b.produk_varian.id),
+      );
+
+      // Reserve stock atomically inside the same PostgreSQL transaction
+      let subtotal = 0;
+      const orderItemsPayload: Array<{
+        variant_id: string;
+        product_name: string;
+        ukuran: string;
+        product_image: string | null;
+        price: number;
+        qty: number;
+      }> = [];
+
+      for (const item of sortedCartItems) {
+        const qty = Math.max(1, Math.floor(Number(item.qty) || 1));
+        const variant = item.produk_varian;
+        const reserved = await tx.produkVarian.updateMany({
+          where: { id: variant.id, stok: { gte: qty } },
+          data: { stok: { decrement: qty } },
+        });
+        if (reserved.count === 0) {
+          throw new BadRequestException(
+            `Stok ${variant.produk.nama_produk} (${variant.ukuran}) tidak mencukupi.`,
           );
         }
-      }
-    };
 
-    for (const item of cartItems) {
-      const variant = item.produk_varian as unknown as CartVariantJoin;
-      const qty = Number(item.qty || 1);
-      const productName = variant?.produk?.nama_produk || 'Produk';
-      const { data: reserved, error: reserveErr } = await supabase.rpc(
-        'reserve_stock',
-        { p_variant_id: item.variant_id, p_qty: qty },
-      );
-      if (reserveErr || !reserved) {
-        await rollbackReservedStock();
-        throw new BadRequestException(
-          `Stok "${productName}" (${variant?.ukuran || 'Reguler'}) habis saat proses checkout. Silakan coba lagi.`,
-        );
+        const price = Number(variant.price) || 0;
+        subtotal += price * qty;
+        orderItemsPayload.push({
+          variant_id: variant.id,
+          product_name: variant.produk.nama_produk,
+          ukuran: variant.ukuran,
+          product_image: variant.img || null,
+          price,
+          qty,
+        });
       }
-      reservedItems.push({ variant_id: item.variant_id, qty });
-    }
 
-    let subtotal = 0;
-    const itemsToInsert = cartItems.map((item) => {
-      const variant = item.produk_varian as unknown as CartVariantJoin;
-      if (!variant) throw new BadRequestException('Varian produk tidak ditemukan');
-      const price = Number(variant.price || 0);
-      const qty = Number(item.qty || 1);
-      subtotal += price * qty;
-      return {
-        variant_id: item.variant_id,
-        qty,
-        price,
-        ukuran: variant.ukuran || 'Reguler',
-        product_name: variant.produk?.nama_produk || 'Produk',
-        product_image: variant.img || '/placeholder.png',
-      };
+      subtotal = Math.round(subtotal);
+
+      let discount = 0;
+      let appliedPromoCode: string | null = null;
+
+      if (cleanPromo) {
+        if (typeof tx.$executeRaw === 'function') {
+          await tx.$executeRaw`SELECT id FROM promo_codes WHERE code = ${cleanPromo} FOR UPDATE`;
+        }
+        const promo = await tx.promoCode.findUnique({ where: { code: cleanPromo } });
+        const now = new Date();
+        if (!promo || !promo.is_active) {
+          throw new BadRequestException('Kode promo tidak ditemukan atau tidak aktif');
+        }
+        if (promo.start_date && now < promo.start_date) {
+          throw new BadRequestException('Kode promo belum berlaku');
+        }
+        if (promo.end_date && now > promo.end_date) {
+          throw new BadRequestException('Kode promo sudah kedaluwarsa');
+        }
+        const minOrder = Number(promo.min_order_value ?? 0);
+        if (subtotal < minOrder) {
+          throw new BadRequestException(
+            `Minimal belanja Rp ${new Intl.NumberFormat('id-ID').format(minOrder)} untuk promo ini`,
+          );
+        }
+
+        // Atomic promo usage claim respecting is_active and usage_limit
+        const claimed = await tx.promoCode.updateMany({
+          where: {
+            id: promo.id,
+            is_active: true,
+            ...(promo.usage_limit !== null ? { used_count: { lt: promo.usage_limit } } : {}),
+          },
+          data: { used_count: { increment: 1 } },
+        });
+        if (claimed.count !== 1) {
+          throw new BadRequestException(
+            promo.usage_limit !== null
+              ? 'Kuota kode promo sudah habis'
+              : 'Kode promo tidak ditemukan atau tidak aktif',
+          );
+        }
+
+        const dv = Number(promo.discount_value);
+        if (promo.discount_type === 'nominal') {
+          discount = dv;
+        } else {
+          discount = Math.round((subtotal * dv) / 100);
+          if (promo.max_discount !== null) {
+            discount = Math.min(discount, Number(promo.max_discount));
+          }
+        }
+        discount = Math.max(0, Math.min(Math.round(discount), subtotal));
+        appliedPromoCode = promo.code;
+      }
+
+      const invoiceNumber = `INV-${Date.now()}-${crypto.randomBytes(4).toString('hex').toUpperCase()}`;
+      const grandTotal = Math.max(0, subtotal - discount);
+
+      const order = await tx.order.create({
+        data: {
+          invoice_number: invoiceNumber,
+          user_id: userId,
+          status: 'draft',
+          subtotal,
+          discount,
+          shipping_cost: 0,
+          grand_total: grandTotal,
+          promo_code: appliedPromoCode,
+          order_items: {
+            create: orderItemsPayload,
+          },
+        },
+      });
+
+      // Only delete exact cart item IDs that were read into this order and verify count
+      const deleted = await tx.cartItem.deleteMany({
+        where: {
+          id: { in: sortedCartItems.map((c) => c.id) },
+          user_id: userId,
+        },
+      });
+      if (deleted.count !== sortedCartItems.length) {
+        throw new ConflictException('Keranjang berubah saat checkout, silakan coba lagi.');
+      }
+
+      return order;
     });
 
-    subtotal = Math.round(subtotal);
-    const trimmedPromo = promoCode?.trim();
-    const normalizedPromoCode = trimmedPromo ? trimmedPromo.toUpperCase() : undefined;
+    this.eventsService.emitOrderUpdate(createdOrder.id, userId, 'draft');
 
-    let discountAmount = 0;
-    if (normalizedPromoCode) {
-      const { data: claimed, error: claimError } = await supabase.rpc(
-        'claim_promo_if_available',
-        { p_promo_code: normalizedPromoCode, p_subtotal: subtotal },
-      );
-
-      if (claimError) {
-        this.logger.error('Promo claim RPC error:', claimError.message);
-        await rollbackReservedStock();
-        throw new BadRequestException('Gagal memvalidasi promo.');
-      }
-      if (!claimed?.length) {
-        await rollbackReservedStock();
-        throw new BadRequestException('Kode promo tidak valid atau sudah habis.');
-      }
-
-      const rawDiscount = Number(claimed[0].discount_amount) || 0;
-      discountAmount = Math.min(subtotal, Math.max(0, Math.round(rawDiscount)));
-    }
-
-    const grandTotal = Math.max(0, Math.round(subtotal - discountAmount));
-    const invoiceNumber = `INV-${Date.now()}-${crypto.randomBytes(4).toString('hex')}`;
-
-    const { data: orderData, error: orderError } = await supabase
-      .from('orders')
-      .insert({
-        user_id: userId,
-        subtotal,
-        grand_total: grandTotal,
-        shipping_cost: 0,
-        discount: discountAmount,
-        status: 'draft',
-        invoice_number: invoiceNumber,
-        ...(normalizedPromoCode ? { promo_code: normalizedPromoCode } : {}),
-      })
-      .select('id')
-      .single();
-
-    if (orderError) {
-      this.logger.error('Failed to create order', orderError);
-      await rollbackReservedStock();
-      if (normalizedPromoCode) {
-        await restorePromoUsage(supabase, normalizedPromoCode);
-      }
-      throw new BadRequestException('Gagal membuat pesanan.');
-    }
-
-    const { error: itemsError } = await supabase
-      .from('order_items')
-      .insert(itemsToInsert.map((item) => ({ order_id: orderData.id, ...item })));
-
-    if (itemsError) {
-      this.logger.error('Failed to insert order items', itemsError);
-      await supabase.from('orders').delete().eq('id', orderData.id);
-      await rollbackReservedStock();
-      // Rollback promo usage if claimed
-      if (normalizedPromoCode) {
-        await restorePromoUsage(supabase, normalizedPromoCode);
-      }
-      throw new BadRequestException('Gagal memproses item pesanan.');
-    }
-
-    const { error: clearCartError } = await supabase
-      .from('cart_items')
-      .delete()
-      .eq('user_id', userId);
-
-    if (clearCartError) this.logger.warn(`Gagal menghapus cart_items untuk user ${userId}`);
-
-    // Promo usage already incremented atomically in claim_promo_if_available
-
-    return { success: true, order_id: orderData.id };
+    return {
+      success: true,
+      order_id: createdOrder.id,
+      invoice_number: createdOrder.invoice_number,
+      subtotal: Number(createdOrder.subtotal),
+      discount: Number(createdOrder.discount ?? 0),
+      grand_total: Number(createdOrder.grand_total),
+    };
   }
 
   async finalizeOrder(orderId: string, userId: string, payload: FinalizeOrderDto) {
-    const supabase = this.supabaseService.adminClient;
+    const order = await this.prisma.order.findFirst({
+      where: { id: orderId, user_id: userId },
+      include: {
+        order_items: {
+          include: { produk_varian: true },
+        },
+      },
+    });
 
-    const { data: order, error } = await supabase
-      .from('orders')
-      .select('id, user_id, status, subtotal, discount, grand_total')
-      .eq('id', orderId)
-      .single();
-
-    if (error || !order) throw new BadRequestException('Pesanan tidak ditemukan');
-    if (order.user_id !== userId) throw new BadRequestException('Akses ditolak (Bukan pesanan Anda)');
-    if (!['draft', 'pending'].includes(order.status)) throw new BadRequestException('Pesanan sudah diproses');
-
-    const { data: orderItems, error: itemsErr } = await supabase
-      .from('order_items')
-      .select('qty, variant_id, produk_varian(berat, tinggi, diameter)')
-      .eq('order_id', orderId);
-
-    if (itemsErr) {
-      this.logger.error('Failed to fetch order items for weight calc', itemsErr);
-      throw new BadRequestException('Gagal menghitung dimensi paket');
+    if (!order) {
+      throw new NotFoundException('Pesanan tidak ditemukan');
     }
-    if (!orderItems?.length) throw new BadRequestException('Pesanan tidak memiliki item');
 
-    // --- Kalkulasi dimensi & berat paket realistis ---
+    const currentStatus = (order.status || 'draft').trim().toLowerCase();
+    if (!['draft', 'pending'].includes(currentStatus)) {
+      throw new BadRequestException(`Pesanan dengan status '${currentStatus}' tidak dapat difinalisasi lagi.`);
+    }
+
+    const customerName = payload.customerName.trim();
+    const customerPhone = payload.customerPhone.trim();
+    const shippingAddress = payload.shippingAddress.trim();
+    const shippingCity = payload.shippingCity.trim();
+    const shippingPostalCode = payload.shippingPostalCode.trim();
+    const clientCourier = payload.shippingCourier.trim();
+    const clientCost = Number(payload.shippingCost);
+    const destinationAreaId = payload.shippingAreaId.trim();
+
+    if (!customerName || !shippingAddress || !shippingCity) {
+      throw new BadRequestException('Nama, alamat, dan kota pengiriman wajib diisi');
+    }
+    const normalizedClient = normalizeStr(clientCourier);
+    if (!clientCourier || !normalizedClient) {
+      throw new BadRequestException('Kurir pengiriman wajib dipilih');
+    }
+    if (!Number.isFinite(clientCost) || clientCost < 0) {
+      throw new BadRequestException('Biaya pengiriman tidak valid');
+    }
+    if (!destinationAreaId) throw new BadRequestException('Area tujuan pengiriman wajib dipilih');
+
     let baseWeight = 0;
     let maxTinggi = 0;
     let maxDiameter = 0;
     let totalToples = 0;
 
-    for (const item of orderItems) {
-      const variant = item.produk_varian as unknown as OrderVariantJoin;
+    for (const item of order.order_items) {
+      const variant = item.produk_varian;
       const berat = Number(variant?.berat) || 340;
       const tinggi = Number(variant?.tinggi) || 7;
       const rawDiameter = Number(variant?.diameter);
       const diameter = Number.isFinite(rawDiameter) && rawDiameter > 0 ? rawDiameter : TOPLES_DIAMETER;
-      const qty = Number(item.qty) || 1;
+      const qty = Math.max(1, Number(item.qty) || 1);
       baseWeight += berat * qty;
       maxTinggi = Math.max(maxTinggi, tinggi);
       maxDiameter = Math.max(maxDiameter, diameter);
       totalToples += qty;
     }
 
-    if (!totalToples) { totalToples = 1; baseWeight = 340; maxTinggi = 7; maxDiameter = TOPLES_DIAMETER; }
+    if (!totalToples) {
+      totalToples = 1;
+      baseWeight = 340;
+      maxTinggi = 7;
+      maxDiameter = TOPLES_DIAMETER;
+    }
 
     const layers = totalToples <= STACK_THRESHOLD ? 1 : Math.min(MAX_LAYERS, 2);
     const toplesPerLayer = Math.ceil(totalToples / layers);
@@ -426,21 +485,14 @@ export class OrdersService implements OnModuleInit, OnModuleDestroy {
     const effectiveDiameter = maxDiameter > 0 ? maxDiameter : TOPLES_DIAMETER;
     const cellSize = effectiveDiameter + GAP;
 
-    const totalWeight = baseWeight + BASE_KARDUS_GR + (BUBBLE_PER_TOPLES_GR * totalToples);
-    const totalLength = (cols * cellSize) + PADDING;
-    const totalWidth = (rows * cellSize) + PADDING;
-    const totalHeight = (maxTinggi * layers) + PADDING;
-
-    const clientCourier = String(payload.shippingCourier || '').trim();
-    const clientCost = Number(payload.shippingCost);
-    const destinationAreaId = String(payload.shippingAreaId || '').trim();
-
-    if (!clientCourier) throw new BadRequestException('Kurir pengiriman wajib dipilih');
-    if (!Number.isFinite(clientCost) || clientCost < 0) throw new BadRequestException('Biaya pengiriman tidak valid');
-    if (!destinationAreaId) throw new BadRequestException('Area tujuan pengiriman wajib dipilih');
+    const totalWeight = Math.ceil(baseWeight + BASE_KARDUS_GR + BUBBLE_PER_TOPLES_GR * totalToples);
+    const totalLength = Math.ceil(cols * cellSize + PADDING);
+    const totalWidth = Math.ceil(rows * cellSize + PADDING);
+    const totalHeight = Math.ceil(maxTinggi * layers + PADDING);
 
     const subtotal = Number(order.subtotal || 0);
     const discount = Number(order.discount || 0);
+    const itemValue = Math.max(0, subtotal - discount);
 
     const ratesResult = await this.shippingService.getRates(
       destinationAreaId,
@@ -448,177 +500,165 @@ export class OrdersService implements OnModuleInit, OnModuleDestroy {
       totalLength,
       totalWidth,
       totalHeight,
-      Math.max(0, subtotal - discount),
+      itemValue,
     );
 
-    if (!ratesResult.data?.length) {
-      this.logger.error(`Biteship rates returned empty for destination ${destinationAreaId}`);
-      throw new BadRequestException('Gagal memverifikasi ongkos kirim. Coba lagi.');
+    if (!ratesResult.data || ratesResult.data.length === 0) {
+      throw new BadRequestException('Tidak ada layanan kurir tersedia untuk wilayah tujuan ini');
     }
 
-    const normalizeStr = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, '');
-    const clientCourierNorm = normalizeStr(clientCourier);
-
-    const matchedRate = ratesResult.data.find((rate: ShippingRate) =>
-      normalizeStr(rate.name) === clientCourierNorm || normalizeStr(rate.id) === clientCourierNorm,
+    const matchedRate = ratesResult.data.find(
+      (r) =>
+        normalizeStr(r.id) === normalizedClient ||
+        normalizeStr(r.name) === normalizedClient ||
+        normalizeStr(`${r.code}${r.name}`) === normalizedClient,
     );
 
     if (!matchedRate) {
-      this.logger.warn(`Courier "${clientCourier}" not found in Biteship rates. Available: ${ratesResult.data.map((r: ShippingRate) => r.name).join(', ')}`);
-      throw new BadRequestException(`Kurir "${clientCourier}" tidak tersedia untuk tujuan ini. Silakan pilih kurir lain.`);
+      throw new BadRequestException('Kurir yang dipilih tidak ditemukan pada daftar tarif resmi');
     }
 
-    const verifiedCost = Math.round(Number(matchedRate.cost));
-    if (Math.abs(clientCost - verifiedCost) > 1) {
-      this.logger.warn(`SHIPPING COST MISMATCH: client sent ${clientCost}, Biteship says ${verifiedCost} for courier ${clientCourier} (order ${orderId})`);
+    if (Math.abs(matchedRate.cost - clientCost) > 1) {
       throw new BadRequestException(
-        `Harga ongkir tidak sesuai. Harga terbaru: Rp${new Intl.NumberFormat('id-ID').format(verifiedCost)}. Silakan refresh halaman checkout.`,
+        `SHIPPING COST MISMATCH: tarif terverifikasi Rp ${matchedRate.cost} berbeda dari Rp ${clientCost}`,
       );
     }
 
-    const customerName = String(payload.customerName || '').trim();
-    const customerPhone = String(payload.customerPhone || '').trim();
-    const shippingAddress = String(payload.shippingAddress || '').trim();
-    const shippingCity = String(payload.shippingCity || '').trim();
-    const shippingPostalCode = String(payload.shippingPostalCode || '').trim();
-    const customerNote = typeof payload.customerNote === 'string' ? payload.customerNote.trim() : payload.customerNote;
+    const verifiedCost = matchedRate.cost;
+    const prevGrandTotal = Math.round(Number(order.grand_total || 0));
+    const newGrandTotal = Math.max(0, Math.round(subtotal - discount + verifiedCost));
 
-    const grandTotal = Math.max(0, Math.round(subtotal - discount + verifiedCost));
-    const prevGrandTotal = Math.round(Number(order.grand_total ?? 0));
-
-    const { data: updatedOrder, error: updateError } = await supabase
-      .from('orders')
-      .update({
+    const updated = await this.prisma.order.updateMany({
+      where: {
+        id: orderId,
+        user_id: userId,
+        status: { in: ['draft', 'pending'] },
+      },
+      data: {
+        status: 'pending',
         customer_name: customerName,
         customer_phone: customerPhone,
         shipping_address: shippingAddress,
         shipping_city: shippingCity,
         shipping_postal_code: shippingPostalCode,
-        shipping_courier: clientCourier,
+        shipping_courier: matchedRate.name,
         shipping_cost: verifiedCost,
-        grand_total: grandTotal,
-        customer_note: customerNote,
-        status: 'pending',
-        total_weight: Math.ceil(totalWeight),
-        total_length: Math.ceil(totalLength),
-        total_width: Math.ceil(totalWidth),
-        total_height: Math.ceil(totalHeight),
         shipping_area_id: destinationAreaId,
-      })
-      .eq('id', orderId)
-      .in('status', ['draft', 'pending'])
-      .select('id, status, grand_total, shipping_cost, shipping_courier')
-      .maybeSingle();
+        customer_note: payload.customerNote?.trim() || null,
+        total_weight: totalWeight,
+        total_length: totalLength,
+        total_width: totalWidth,
+        total_height: totalHeight,
+        grand_total: newGrandTotal,
+      },
+    });
 
-    if (updateError) {
-      this.logger.error(`Failed to update order finalization: ${updateError.message}`, updateError);
-      throw new BadRequestException(`Gagal menyimpan detail pengiriman: ${updateError.message}`);
-    }
-    if (!updatedOrder) {
-      throw new ConflictException('Status pesanan berubah saat proses finalisasi. Silakan muat ulang halaman.');
-    }
-
-    // If re-finalizing a pending order with a changed grand_total, cancel stale Midtrans transaction best-effort
-    if (order.status === 'pending' && prevGrandTotal !== grandTotal) {
-      await this.paymentService?.cancelMidtransTransaction(orderId);
+    if (updated.count === 0) {
+      throw new ConflictException('Status pesanan berubah secara bersamaan, silakan muat ulang.');
     }
 
-    const { error: userUpdateErr } = await supabase
-      .from('users')
-      .update({
-        nama_user: customerName,
-        no_hp: customerPhone,
-        alamat: shippingAddress,
-      })
-      .eq('id_user', userId);
-    if (userUpdateErr) {
-      this.logger.warn(`Failed to sync profile for user ${userId} during finalizeOrder: ${userUpdateErr.message}`);
+    if (currentStatus === 'pending' && prevGrandTotal !== newGrandTotal && this.paymentService) {
+      await this.paymentService.cancelMidtransTransaction(orderId);
     }
 
-    return { success: true, order: updatedOrder };
+    // Best-effort profile sync
+    try {
+      await this.prisma.user.update({
+        where: { id_user: userId },
+        data: {
+          nama_user: customerName,
+          no_hp: customerPhone,
+          alamat: shippingAddress,
+        },
+      });
+    } catch {
+      // ignore profile sync failure
+    }
+
+    this.eventsService.emitOrderUpdate(orderId, userId, 'pending');
+
+    return {
+      success: true,
+      order_id: orderId,
+      status: 'pending',
+      shipping_courier: matchedRate.name,
+      shipping_cost: verifiedCost,
+      grand_total: newGrandTotal,
+    };
   }
 
-  async cancelOrderByCustomer(orderId: string, userId: string) {
-    const supabase = this.supabaseService.adminClient;
+  async cancelOrder(orderId: string, userId: string) {
+    const order = await this.prisma.order.findFirst({
+      where: { id: orderId, user_id: userId },
+      include: { order_items: true },
+    });
 
-    const { data: order, error } = await supabase
-      .from('orders')
-      .select('id, status, user_id, promo_code, discount')
-      .eq('id', orderId)
-      .single();
+    if (!order) {
+      throw new NotFoundException('Pesanan tidak ditemukan');
+    }
 
-    if (error || !order) throw new BadRequestException('Pesanan tidak ditemukan');
-    if (order.user_id !== userId) throw new BadRequestException('Akses ditolak');
+    const currentStatus = (order.status || 'draft').trim().toLowerCase();
 
-    const status = String(order.status || '').toLowerCase();
+    if (currentStatus === 'paid') {
+      const updated = await this.prisma.order.updateMany({
+        where: { id: orderId, user_id: userId, status: 'paid' },
+        data: { status: 'cancel_requested' },
+      });
+      if (updated.count === 0) {
+        throw new ConflictException('Status pesanan berubah, silakan muat ulang.');
+      }
+      this.eventsService.emitOrderUpdate(orderId, userId, 'cancel_requested');
+      return {
+        success: true,
+        status: 'cancel_requested',
+        message: 'Pengajuan pembatalan dikirim dan menunggu persetujuan admin.',
+      };
+    }
 
-    // Draft/pending → langsung cancel
-    if (['draft', 'pending'].includes(status)) {
-      const { data: cancelled, error: cancelError } = await supabase
-        .from('orders')
-        .update({ status: 'cancelled' })
-        .eq('id', orderId)
-        .eq('status', order.status)
-        .select('id, status')
-        .single();
-      if (cancelError || !cancelled) throw new BadRequestException('Gagal membatalkan pesanan (sudah diproses oleh operasi lain)');
+    if (!['draft', 'pending'].includes(currentStatus)) {
+      throw new BadRequestException(
+        `Pesanan dengan status '${currentStatus}' tidak dapat dibatalkan.`,
+      );
+    }
 
-      // Restore reserved stock (reserved during checkout via reserve_stock RPC)
-      const { data: items } = await supabase
-        .from('order_items')
-        .select('variant_id, qty')
-        .eq('order_id', orderId);
-      if (items?.length) {
-        for (const item of items) {
-          if (!item.variant_id || !item.qty) continue;
-          try {
-            const { error: restoreErr } = await supabase.rpc('restore_stock', {
-              p_variant_id: item.variant_id,
-              p_qty: Number(item.qty),
-            });
-            if (restoreErr) {
-              this.logger.error(`Failed to restore stock for variant ${item.variant_id}: ${restoreErr.message}`);
-            }
-          } catch (err) {
-            this.logger.error(
-              `Exception restoring stock for variant ${item.variant_id}: ${err instanceof Error ? err.message : String(err)}`,
-            );
-          }
+    try {
+      await this.prisma.$transaction(async (tx) => {
+        const updated = await tx.order.updateMany({
+          where: { id: orderId, user_id: userId, status: currentStatus },
+          data: { status: 'cancelled' },
+        });
+        if (updated.count === 0) {
+          throw new ConflictException('Status pesanan berubah, silakan muat ulang.');
         }
-        this.logger.log(`Stock restored for cancelled order ${orderId}`);
-      }
 
-      // Restore promo usage count on cancel
-      const normalizedPromo = typeof order.promo_code === 'string' ? order.promo_code.trim().toUpperCase() : '';
-      if (normalizedPromo && Number(order.discount) > 0) {
-        await restorePromoUsage(supabase, normalizedPromo);
-        this.logger.log(`Promo usage restored for code ${normalizedPromo} (order ${orderId})`);
-      }
+        for (const item of order.order_items) {
+          if (!item.variant_id) continue;
+          await tx.produkVarian.updateMany({
+            where: { id: item.variant_id },
+            data: { stok: { increment: item.qty } },
+          });
+        }
 
-      // Cancel active Midtrans transaction if order was pending payment
-      if (status === 'pending') {
-        await this.paymentService?.cancelMidtransTransaction(orderId);
-      }
-
-      return { success: true, order: cancelled, message: 'Pesanan berhasil dibatalkan.' };
+        if (order.promo_code) {
+          await restorePromoUsage(tx, order.promo_code, this.logger);
+        }
+      });
+    } catch (err) {
+      if (err instanceof ConflictException) throw err;
+      this.logger.error(`Cancel order ${orderId} failed:`, err);
+      throw new InternalServerErrorException('Gagal membatalkan pesanan');
     }
 
-    // Paid → request cancel (perlu persetujuan admin)
-    if (status === 'paid') {
-      const { data: requested, error: reqError } = await supabase
-        .from('orders')
-        .update({ status: 'cancel_requested' })
-        .eq('id', orderId)
-        .eq('status', 'paid')
-        .select('id, status')
-        .single();
-      if (reqError || !requested) throw new BadRequestException('Gagal mengajukan pembatalan (status sudah berubah)');
-      return { success: true, order: requested, message: 'Permintaan pembatalan dikirim ke admin. Mohon tunggu persetujuan.' };
+    if (currentStatus === 'pending' && this.paymentService) {
+      await this.paymentService.cancelMidtransTransaction(orderId);
     }
 
-    // Status lain tidak bisa cancel
-    throw new BadRequestException(
-      `Pesanan dengan status "${status}" tidak dapat dibatalkan. Hubungi admin via WhatsApp untuk bantuan.`
-    );
+    this.eventsService.emitOrderUpdate(orderId, userId, 'cancelled');
+
+    return {
+      success: true,
+      status: 'cancelled',
+      message: 'Pesanan berhasil dibatalkan.',
+    };
   }
 }

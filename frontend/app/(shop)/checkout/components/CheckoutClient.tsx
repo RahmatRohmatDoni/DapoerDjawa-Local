@@ -8,15 +8,18 @@ import * as z from 'zod';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { MapPin, Truck, CheckCircle, Loader2, AlertCircle, Search, Map } from 'lucide-react';
 
-import { supabase } from '@/lib/supabase';
+import { useAuth } from '@/lib/auth-context';
 import { sanitizeInput } from '@/lib/sanitize';
-import { API_URL, fetchWithTimeout, safeJson } from '@/lib/api';
+import { apiFetch, safeJson } from '@/lib/api';
 import { toast } from '@/components/ui/toast';
 import { Footer } from '@/components/layout/Footer';
 import FormField from './FormField';
+import MockSnapModal from './MockSnapModal';
 import Link from 'next/link';
 import Image from 'next/image';
 import Script from 'next/script';
+
+const IS_MIDTRANS_MODE = process.env.NEXT_PUBLIC_PAYMENT_PROVIDER === 'midtrans';
 
 declare global {
   interface Window {
@@ -36,7 +39,7 @@ z.config({ jitless: true });
 
 const checkoutSchema = z.object({
   name: z.string().min(3, 'Nama minimal 3 karakter').regex(/^[a-zA-Z\s.'\-]+$/, 'Nama hanya boleh berisi huruf, spasi, titik, atau tanda hubung'),
-  phone: z.string().min(10, 'Minimal 10 angka').regex(/^[0-9]+$/, 'Hanya masukkan angka'),
+  phone: z.string().regex(/^(\+62|62|0)[0-9]{8,13}$/, 'Format nomor HP tidak valid (contoh: 08123456789)'),
   postalCode: z.string().min(5, 'Kode pos wajib 5 angka').regex(/^[0-9]{5}$/, 'Harus 5 digit angka'),
   street: z.string().min(10, 'Alamat terlalu singkat, lengkapi detail jalan/blok'),
   customerNote: z.string().optional(),
@@ -47,17 +50,58 @@ const checkoutSchema = z.object({
 });
 type CheckoutFormValues = z.infer<typeof checkoutSchema>;
 
+type OrderDetail = {
+  id: string;
+  invoice_number?: string | null;
+  status?: string | null;
+  subtotal?: number;
+  discount?: number;
+  shipping_cost?: number;
+  grand_total?: number;
+  customer_name?: string | null;
+  customer_phone?: string | null;
+  shipping_address?: string | null;
+  shipping_city?: string | null;
+  shipping_postal_code?: string | null;
+  shipping_area_id?: string | null;
+  customer_note?: string | null;
+  order_items?: Array<{
+    id: string;
+    qty: number;
+    produk_varian?: {
+      berat?: number | null;
+      tinggi?: number | null;
+      diameter?: number | null;
+    } | null;
+  }>;
+};
+
+type TokenizeResult = {
+  token: string;
+  provider?: string;
+  order_id?: string;
+  invoice_number?: string | null;
+  gross_amount?: number;
+};
+
 export default function CheckoutClient() {
   const searchParams = useSearchParams();
   const orderId = searchParams.get('order_id');
   const router = useRouter();
   const queryClient = useQueryClient();
+  const { user, loading: authLoading } = useAuth();
+  const userId = user?.id ?? null;
 
   const [keyword, setKeyword] = useState<string | null>(null);
   const [debouncedKeyword, setDebouncedKeyword] = useState('');
   const [showDropdown, setShowDropdown] = useState(false);
   const [selectedCourierId, setSelectedCourierId] = useState<string | null>(null);
   const [isSnapOpen, setIsSnapOpen] = useState(false);
+  const [mockPaymentSession, setMockPaymentSession] = useState<{
+    orderId: string;
+    invoiceNumber?: string | null;
+    grossAmount: number;
+  } | null>(null);
   const dropdownRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -91,27 +135,38 @@ export default function CheckoutClient() {
 
   // Load saved addresses (form hydration happens deterministically once both order & addresses load)
   useEffect(() => {
+    if (authLoading) return;
     let active = true;
     const loadSavedAddresses = async () => {
       try {
-        const { data: { user } } = await supabase.auth.getUser();
-        if (!user || !active) return;
-        const { data } = await supabase
-          .from('addresses')
-          .select('*')
-          .eq('user_id', user.id)
-          .order('is_default', { ascending: false })
-          .order('created_at', { ascending: false });
-        if (active && data?.length) {
-          setSavedAddresses(data);
+        if (!userId) return;
+        const res = await apiFetch('/addresses', { method: 'GET' });
+        if (!res.ok) return;
+        const result = await safeJson<{
+          data?: Array<{
+            id: string;
+            label: string;
+            recipient_name: string;
+            phone: string;
+            street: string;
+            postal_code: string;
+            destination_id: string;
+            destination_label: string;
+            is_default: boolean;
+          }>;
+        }>(res);
+        if (active && result.data?.length) {
+          setSavedAddresses(result.data);
         }
+      } catch {
+        // Network error: allow user to enter address manually
       } finally {
         if (active) setAddressesLoaded(true);
       }
     };
     void loadSavedAddresses();
     return () => { active = false; };
-  }, []);
+  }, [userId, authLoading]);
 
   const handleSelectSavedAddress = (addr: typeof savedAddresses[0]) => {
     setValue('name', addr.recipient_name, { shouldValidate: true });
@@ -128,19 +183,15 @@ export default function CheckoutClient() {
     setSelectedCourierId(null);
   };
 
-  const { data: orderData, isLoading: isOrderLoading, isError } = useQuery({
+  const { data: orderData, isLoading: isOrderLoading, isError } = useQuery<OrderDetail>({
     queryKey: ['draftOrder', orderId],
     queryFn: async () => {
-      const { data: { session } } = await supabase.auth.getSession();
-      if (!session?.user) throw new Error('Unauthenticated');
-      const { data, error } = await supabase
-        .from('orders')
-        .select(`*, order_items (*, produk_varian (berat, tinggi, diameter))`)
-        .eq('id', orderId)
-        .eq('user_id', session.user.id)
-        .single();
-      if (error) throw new Error(error.message);
-      return data;
+      const res = await apiFetch(`/orders/${orderId}`, { method: 'GET' });
+      const result = await safeJson<{ data?: OrderDetail; error?: string; message?: string }>(res);
+      if (!res.ok || !result.data) {
+        throw new Error(result.error || result.message || 'Gagal memuat data pesanan');
+      }
+      return result.data;
     },
     enabled: !!orderId,
   });
@@ -187,9 +238,7 @@ export default function CheckoutClient() {
     hasHydratedFormRef.current = true;
   }, [orderId, orderData, isOrderLoading, isError, addressesLoaded, savedAddresses, setValue]);
 
-  // --- Kalkulasi dimensi & berat paket realistis ---
-  // Toples diameter 9cm, gap 1cm, padding kardus 4cm per axis
-  // Bubble wrap 30gr/toples, base kardus 100gr, maks tumpuk 2 tingkat
+  // --- Kalkulasi dimensi & berat paket realistis (sinkron dengan OrdersService.finalizeOrder) ---
   const TOPLES_DIAMETER = 9;
   const GAP = 1;
   const PADDING = 4;
@@ -200,43 +249,48 @@ export default function CheckoutClient() {
 
   let baseWeight = 0;
   let maxTinggi = 0;
+  let maxDiameter = 0;
   let totalToples = 0;
 
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  orderData?.order_items?.forEach((item: any) => {
-    const { berat = 340, tinggi = 7 } = item.produk_varian || {};
-    const qty = Number(item.qty) || 1;
+  orderData?.order_items?.forEach((item) => {
+    const variant = item.produk_varian;
+    const berat = Number(variant?.berat) || 340;
+    const tinggi = Number(variant?.tinggi) || 7;
+    const rawDiameter = Number(variant?.diameter);
+    const diameter = Number.isFinite(rawDiameter) && rawDiameter > 0 ? rawDiameter : TOPLES_DIAMETER;
+    const qty = Math.max(1, Number(item.qty) || 1);
     baseWeight += berat * qty;
-    maxTinggi = Math.max(maxTinggi, Number(tinggi));
+    maxTinggi = Math.max(maxTinggi, tinggi);
+    maxDiameter = Math.max(maxDiameter, diameter);
     totalToples += qty;
   });
 
-  if (!totalToples) { totalToples = 1; baseWeight = 340; maxTinggi = 7; }
+  if (!totalToples) {
+    totalToples = 1;
+    baseWeight = 340;
+    maxTinggi = 7;
+    maxDiameter = TOPLES_DIAMETER;
+  }
 
   const layers = totalToples <= STACK_THRESHOLD ? 1 : Math.min(MAX_LAYERS, 2);
   const toplesPerLayer = Math.ceil(totalToples / layers);
   const cols = Math.ceil(Math.sqrt(toplesPerLayer));
   const rows = Math.ceil(toplesPerLayer / cols);
-  const cellSize = TOPLES_DIAMETER + GAP;
+  const effectiveDiameter = maxDiameter > 0 ? maxDiameter : TOPLES_DIAMETER;
+  const cellSize = effectiveDiameter + GAP;
 
-  const totalLength = (cols * cellSize) + PADDING;
-  const totalWidth = (rows * cellSize) + PADDING;
-  const totalHeight = (maxTinggi * layers) + PADDING;
+  const totalLength = Math.ceil((cols * cellSize) + PADDING);
+  const totalWidth = Math.ceil((rows * cellSize) + PADDING);
+  const totalHeight = Math.ceil((maxTinggi * layers) + PADDING);
   const packagingWeight = BASE_KARDUS_GR + (BUBBLE_PER_TOPLES_GR * totalToples);
-  const totalWeight = baseWeight + packagingWeight;
+  const totalWeight = Math.ceil(baseWeight + packagingWeight);
 
   const { data: searchResults, isFetching: isSearchingDest, isError: isSearchDestError } = useQuery({
     queryKey: ['searchDest', debouncedKeyword],
     queryFn: async ({ signal }) => {
-      const { data: { session: areasSession } } = await supabase.auth.getSession();
-      const res = await fetchWithTimeout(
-        `${API_URL}/shipping/areas?search=${encodeURIComponent(debouncedKeyword)}`,
-        {
-          headers: {
-            ...(areasSession?.access_token ? { Authorization: `Bearer ${areasSession.access_token}` } : {}),
-          },
-          signal,
-        },
+      const res = await apiFetch(
+        `/shipping/areas?search=${encodeURIComponent(debouncedKeyword)}`,
+        { signal },
         15000,
       );
       const result = await safeJson<{ data?: DestinationResult[]; error?: string; message?: string }>(res);
@@ -249,15 +303,11 @@ export default function CheckoutClient() {
   const { data: dynamicCouriers, isFetching: isLoadingOngkir, isError: isOngkirError } = useQuery({
     queryKey: ['ongkir', watchDestId, totalWeight, totalLength, totalWidth, totalHeight],
     queryFn: async ({ signal }) => {
-      const { data: { session: ratesSession } } = await supabase.auth.getSession();
-      const res = await fetchWithTimeout(
-        `${API_URL}/shipping/rates`,
+      const res = await apiFetch(
+        '/shipping/rates',
         {
           method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            ...(ratesSession?.access_token ? { Authorization: `Bearer ${ratesSession.access_token}` } : {}),
-          },
+          headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             destination: watchDestId,
             weight: totalWeight,
@@ -314,20 +364,16 @@ export default function CheckoutClient() {
   };
 
   const paymentMutation = useMutation({
-    mutationFn: async (formData: CheckoutFormValues) => {
-      if (typeof window === 'undefined' || !window.snap) {
+    mutationFn: async (formData: CheckoutFormValues): Promise<TokenizeResult> => {
+      if (IS_MIDTRANS_MODE && (typeof window === 'undefined' || !window.snap)) {
         throw new Error('Sistem pembayaran Midtrans belum siap. Silakan tunggu beberapa detik lalu coba lagi.');
       }
-      const { data: { session: tokenSession } } = await supabase.auth.getSession();
-      const accessToken = tokenSession?.access_token;
-      const finalizeRes = await fetchWithTimeout(
-        `${API_URL}/orders/${orderId}/finalize`,
+
+      const finalizeRes = await apiFetch(
+        `/orders/${orderId}/finalize`,
         {
           method: 'PATCH',
-          headers: {
-            'Content-Type': 'application/json',
-            ...(accessToken ? { Authorization: `Bearer ${accessToken}` } : {}),
-          },
+          headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             customerName: sanitizeInput(formData.name),
             customerPhone: formData.phone,
@@ -346,33 +392,58 @@ export default function CheckoutClient() {
         const finalizeErr = await safeJson<{ error?: string; message?: string }>(finalizeRes);
         throw new Error(finalizeErr.error || finalizeErr.message || 'Gagal memproses pesanan di server.');
       }
-      const response = await fetchWithTimeout(
-        `${API_URL}/payment/tokenize`,
+
+      const response = await apiFetch(
+        '/payment/tokenize',
         {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json', ...(accessToken ? { Authorization: `Bearer ${accessToken}` } : {}) },
+          headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ order_id: orderData?.id }),
         },
         15000,
       );
-      const result = await safeJson<{ token?: string; error?: string; message?: string }>(response);
+      const result = await safeJson<Partial<TokenizeResult> & { error?: string; message?: string }>(response);
       if (!response.ok || !result.token) throw new Error(result.error || result.message || 'Gagal mendapatkan token pembayaran');
-      return result.token;
+      return {
+        token: result.token,
+        provider: result.provider,
+        order_id: result.order_id || orderData?.id || orderId || '',
+        invoice_number: result.invoice_number ?? orderData?.invoice_number,
+        gross_amount:
+          result.gross_amount ??
+          Math.max(0, (orderData?.subtotal || 0) - (orderData?.discount || 0) + formData.courierPrice),
+      };
     },
-    onSuccess: (snapToken: string) => {
+    onSuccess: (tokenResult: TokenizeResult) => {
+      if (!IS_MIDTRANS_MODE || tokenResult.provider === 'mock') {
+        setIsSnapOpen(true);
+        setMockPaymentSession({
+          orderId: tokenResult.order_id || orderId || '',
+          invoiceNumber: tokenResult.invoice_number,
+          grossAmount: tokenResult.gross_amount || 0,
+        });
+        return;
+      }
+
       if (window.snap) {
         setIsSnapOpen(true);
-        window.snap.pay(snapToken, {
+        window.snap.pay(tokenResult.token, {
           onSuccess: async () => {
             setIsSnapOpen(false);
             toast.add({ type: 'success', title: 'Pembayaran Berhasil!' });
-            await queryClient.invalidateQueries({ queryKey: ['orderHistory'] });
+            await Promise.all([
+              queryClient.invalidateQueries({ queryKey: ['orderHistory'] }),
+              queryClient.invalidateQueries({ queryKey: ['draftOrder', orderId] }),
+            ]);
             router.push(`/order-success?order_id=${orderId}`);
           },
           onPending: async () => {
             setIsSnapOpen(false);
             toast.add({ type: 'success', title: 'Menunggu Pembayaran' });
-            await queryClient.invalidateQueries({ queryKey: ['orderHistory'] });
+            await Promise.all([
+              queryClient.invalidateQueries({ queryKey: ['orderHistory'] }),
+              queryClient.invalidateQueries({ queryKey: ['draftOrder', orderId] }),
+            ]);
             router.push(`/order-success?order_id=${orderId}&status=pending`);
           },
           onError: () => {
@@ -382,6 +453,7 @@ export default function CheckoutClient() {
           onClose: () => {
             setIsSnapOpen(false);
             void queryClient.invalidateQueries({ queryKey: ['orderHistory'] });
+            void queryClient.invalidateQueries({ queryKey: ['draftOrder', orderId] });
             toast.add({
               type: 'info',
               title: 'Pembayaran Belum Selesai',
@@ -396,7 +468,7 @@ export default function CheckoutClient() {
     onError: (error: Error) => {
       const description =
         error.name === 'TimeoutError'
-          ? 'Permintaan melebihi batas waktu. Periksa koneksi internet dan coba lagi.'
+          ? 'Permintaan melebihi batas waktu. Periksa server lokal Anda dan coba lagi.'
           : error.message;
       toast.add({ type: 'error', title: 'Gagal Memproses', description });
     },
@@ -427,7 +499,9 @@ export default function CheckoutClient() {
   return (
     <>
     <main className="container mx-auto max-w-7xl px-4 md:px-6 pt-24 lg:pt-32 pb-12 lg:pb-16 flex-1 w-full relative z-0 animate-none">
-      <Script src={`https://app.${process.env.NEXT_PUBLIC_MIDTRANS_ENV === 'production' ? '' : 'sandbox.'}midtrans.com/snap/snap.js`} data-client-key={process.env.NEXT_PUBLIC_MIDTRANS_CLIENT_KEY} strategy="afterInteractive" />
+      {IS_MIDTRANS_MODE && (
+        <Script src={`https://app.${process.env.NEXT_PUBLIC_MIDTRANS_ENV === 'production' ? '' : 'sandbox.'}midtrans.com/snap/snap.js`} data-client-key={process.env.NEXT_PUBLIC_MIDTRANS_CLIENT_KEY} strategy="afterInteractive" />
+      )}
 
       <div className="mb-6 lg:mb-10 text-center md:text-left">
         <h1 className="text-2xl md:text-3xl font-extrabold text-gray-900 tracking-tight">Pembayaran</h1>
@@ -482,7 +556,13 @@ export default function CheckoutClient() {
                     onChange={(e) => {
                       setKeyword(e.target.value);
                       setShowDropdown(true);
-                      if (watchDestId) { setValue('destinationId', ''); setValue('destinationLabel', ''); }
+                      if (watchDestId || selectedCourierId) {
+                        setValue('destinationId', '', { shouldValidate: true });
+                        setValue('destinationLabel', '', { shouldValidate: true });
+                        setValue('courierName', '', { shouldValidate: true });
+                        setValue('courierPrice', 0, { shouldValidate: true });
+                        setSelectedCourierId(null);
+                      }
                     }}
                     onFocus={() => setShowDropdown(true)}
                     onKeyDown={(e) => { if (e.key === 'Escape') setShowDropdown(false); }}
@@ -496,7 +576,7 @@ export default function CheckoutClient() {
                 {errors.destinationId && <p className="text-red-500 text-xs mt-1.5 font-medium">{errors.destinationId.message}</p>}
                 {showDropdown && (keyword?.length ?? 0) >= 3 && (
                   <ul className="absolute z-50 w-full mt-2 bg-white border border-gray-200 rounded-xl shadow-xl max-h-48 overflow-y-auto">
-                    {isSearchingDest ? (
+                    {isSearchingDest || (keyword ?? '') !== debouncedKeyword ? (
                       <li className="px-4 py-8 text-center text-sm text-gray-500 flex flex-col items-center gap-2"><Loader2 className="w-6 h-6 animate-spin text-gray-400" /> Mencari wilayah...</li>
                     ) : isSearchDestError ? (
                       <li className="px-4 py-4 text-center text-sm text-red-500">Gagal memuat wilayah. Silakan coba lagi.</li>
@@ -599,6 +679,55 @@ export default function CheckoutClient() {
         </div>
       </div>
     </main>
+    {mockPaymentSession && (
+      <MockSnapModal
+        open={!!mockPaymentSession}
+        orderId={mockPaymentSession.orderId}
+        invoiceNumber={mockPaymentSession.invoiceNumber}
+        grossAmount={mockPaymentSession.grossAmount}
+        onSuccess={async () => {
+          setMockPaymentSession(null);
+          setIsSnapOpen(false);
+          toast.add({ type: 'success', title: 'Pembayaran Berhasil (Simulasi Lokal)!' });
+          await Promise.all([
+            queryClient.invalidateQueries({ queryKey: ['orderHistory'] }),
+            queryClient.invalidateQueries({ queryKey: ['draftOrder', orderId] }),
+          ]);
+          router.push(`/order-success?order_id=${orderId}`);
+        }}
+        onPending={async () => {
+          setMockPaymentSession(null);
+          setIsSnapOpen(false);
+          toast.add({ type: 'success', title: 'Menunggu Pembayaran' });
+          await Promise.all([
+            queryClient.invalidateQueries({ queryKey: ['orderHistory'] }),
+            queryClient.invalidateQueries({ queryKey: ['draftOrder', orderId] }),
+          ]);
+          router.push(`/order-success?order_id=${orderId}&status=pending`);
+        }}
+        onExpired={async () => {
+          setMockPaymentSession(null);
+          setIsSnapOpen(false);
+          toast.add({ type: 'info', title: 'Pesanan Dibatalkan / Kedaluwarsa' });
+          await Promise.all([
+            queryClient.invalidateQueries({ queryKey: ['orderHistory'] }),
+            queryClient.invalidateQueries({ queryKey: ['draftOrder', orderId] }),
+          ]);
+          router.push('/orders');
+        }}
+        onClose={() => {
+          setMockPaymentSession(null);
+          setIsSnapOpen(false);
+          void queryClient.invalidateQueries({ queryKey: ['orderHistory'] });
+          void queryClient.invalidateQueries({ queryKey: ['draftOrder', orderId] });
+          toast.add({
+            type: 'info',
+            title: 'Pembayaran Belum Selesai',
+            description: 'Pesanan Anda tersimpan. Anda dapat melanjutkan pembayaran dari halaman Riwayat Pesanan.',
+          });
+        }}
+      />
+    )}
     <Footer />
   </>
   );

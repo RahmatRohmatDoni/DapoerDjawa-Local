@@ -124,17 +124,19 @@ export function runFpGrowth(
   );
 
   // --- Step 1: count item frequencies ---
-  const itemFrequencies: Record<string, number> = {};
+  const itemFrequencies = new Map<string, number>();
   uniqueTransactions.forEach((basket) => {
-    basket.forEach((item) => { itemFrequencies[item] = (itemFrequencies[item] || 0) + 1; });
+    basket.forEach((item) => {
+      itemFrequencies.set(item, (itemFrequencies.get(item) || 0) + 1);
+    });
   });
 
-  const processStep1_allItems = Object.entries(itemFrequencies)
+  const processStep1_allItems = Array.from(itemFrequencies.entries())
     .map(([item, count]) => ({ item, count, support: count / numTransactions }))
     .sort((a, b) => b.count - a.count || a.item.localeCompare(b.item));
 
   // --- Step 2: filter frequent items ---
-  const frequentItems = Object.entries(itemFrequencies)
+  const frequentItems = Array.from(itemFrequencies.entries())
     .filter(([, count]) => count >= minSupportCount)
     .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
 
@@ -218,12 +220,14 @@ export function runFpGrowth(
       node = node.next;
     }
 
-    const condItemFreq: Record<string, number> = {};
+    const condItemFreq = new Map<string, number>();
     conditionalPatternBase.forEach(({ path, count }) => {
-      path.forEach((pathItem) => { condItemFreq[pathItem] = (condItemFreq[pathItem] || 0) + count; });
+      path.forEach((pathItem) => {
+        condItemFreq.set(pathItem, (condItemFreq.get(pathItem) || 0) + count);
+      });
     });
 
-    const freqCondItems = Object.entries(condItemFreq).filter(([, count]) => count >= minSupportCount);
+    const freqCondItems = Array.from(condItemFreq.entries()).filter(([, count]) => count >= minSupportCount);
 
     // 2-itemsets: {condItem, item}
     freqCondItems.forEach(([condItem, count]) => {
@@ -289,9 +293,11 @@ export function runFpGrowth(
     if (items.length === 2) {
       // 2-itemset rules: A → B, B → A
       const [itemA, itemB] = items;
-      const supportA = itemFrequencies[itemA] / numTransactions;
-      const supportB = itemFrequencies[itemB] / numTransactions;
-      const confAB = setCount / itemFrequencies[itemA];
+      const freqA = itemFrequencies.get(itemA)!;
+      const freqB = itemFrequencies.get(itemB)!;
+      const supportA = freqA / numTransactions;
+      const supportB = freqB / numTransactions;
+      const confAB = setCount / freqA;
       const liftAB = confAB / supportB;
       if (confAB >= minConfidence && liftAB > 1.0 + LIFT_EPSILON) {
         internalRules.push({
@@ -304,7 +310,7 @@ export function runFpGrowth(
           bundleItems: [itemA, itemB],
         });
       }
-      const confBA = setCount / itemFrequencies[itemB];
+      const confBA = setCount / freqB;
       const liftBA = confBA / supportA;
       if (confBA >= minConfidence && liftBA > 1.0 + LIFT_EPSILON) {
         internalRules.push({
@@ -330,7 +336,7 @@ export function runFpGrowth(
         const anteEntry = uniqueItemsets.get(anteKey);
         if (!anteEntry) continue;
         const conf = setCount / anteEntry.count;
-        const supportCons = itemFrequencies[cons] / numTransactions;
+        const supportCons = itemFrequencies.get(cons)! / numTransactions;
         const lift = conf / supportCons;
         if (conf >= minConfidence && lift > 1.0 + LIFT_EPSILON) {
           internalRules.push({

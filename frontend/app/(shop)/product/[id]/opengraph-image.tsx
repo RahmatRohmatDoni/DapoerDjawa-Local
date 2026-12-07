@@ -1,10 +1,9 @@
 import { ImageResponse } from 'next/og';
+import { SERVER_API_URL } from '@/lib/api';
 
 export const alt = 'Produk DapoerDjawa';
 export const size = { width: 1200, height: 630 };
 export const contentType = 'image/png';
-
-const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export default async function Image({
   params,
@@ -16,46 +15,30 @@ export default async function Image({
   let name = 'Produk';
   let priceLabel = '';
 
-  const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
-  const key = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+  try {
+    const res = await fetch(`${SERVER_API_URL}/public/products/${encodeURIComponent(id)}`, {
+      cache: 'no-store',
+      signal: AbortSignal.timeout(4000),
+    });
 
-  if (url && key) {
-    try {
-      const isUuid = UUID_RE.test(id);
-      const encodedId = encodeURIComponent(id);
-      const filter = isUuid ? `id=eq.${encodedId}` : `slug=eq.${encodedId}`;
-      const headers: Record<string, string> = {
-        apikey: key,
-        Authorization: `Bearer ${key}`,
-      };
+    if (res.ok) {
+      const data = (await res.json().catch(() => null)) as {
+        product?: { nama_produk?: string };
+        variants?: Array<{ price?: number }>;
+      } | null;
 
-      const prodRes = await fetch(
-        `${url}/rest/v1/produk?select=id,nama_produk&${filter}&limit=1`,
-        { headers, cache: 'no-store', signal: AbortSignal.timeout(5000) },
-      );
-
-      if (prodRes.ok) {
-        const rows: Array<{ id: string; nama_produk: string }> = await prodRes.json().catch(() => []);
-        const product = rows[0];
-        if (product?.nama_produk) name = product.nama_produk;
-
-        const pid = product?.id ?? id;
-        const priceRes = await fetch(
-          `${url}/rest/v1/produk_varian?select=price&produk_id=eq.${encodeURIComponent(pid)}&order=price.asc&limit=1`,
-          { headers, cache: 'no-store', signal: AbortSignal.timeout(5000) },
-        );
-
-        if (priceRes.ok) {
-          const priceRows: Array<{ price: number }> = await priceRes.json().catch(() => []);
-          const p = priceRows[0]?.price;
-          if (p && p > 0) {
-            priceLabel = 'Mulai Rp' + p.toLocaleString('id-ID');
-          }
-        }
+      if (data?.product?.nama_produk) {
+        name = data.product.nama_produk;
       }
-    } catch {
-      // render with defaults
+      const prices = (data?.variants ?? [])
+        .map((v) => Number(v.price))
+        .filter((p) => Number.isFinite(p) && p > 0);
+      if (prices.length > 0) {
+        priceLabel = 'Mulai Rp' + Math.min(...prices).toLocaleString('id-ID');
+      }
     }
+  } catch {
+    // Render fallback defaults when backend is offline during build
   }
 
   return new ImageResponse(
@@ -72,20 +55,10 @@ export default async function Image({
           gap: 24,
         }}
       >
-        <div style={{ fontSize: 28, color: '#d97706', fontWeight: 600 }}>
-          DapoerDjawa
-        </div>
-        <div style={{ fontSize: 64, fontWeight: 800, color: '#111111' }}>
-          {name}
-        </div>
-        {priceLabel !== '' && (
-          <div style={{ fontSize: 36, color: '#374151' }}>
-            {priceLabel}
-          </div>
-        )}
-        <div style={{ fontSize: 22, color: '#6b7280' }}>
-          Kue kering premium - Balikpapan
-        </div>
+        <div style={{ fontSize: 28, color: '#d97706', fontWeight: 600 }}>DapoerDjawa</div>
+        <div style={{ fontSize: 64, fontWeight: 800, color: '#111111' }}>{name}</div>
+        {priceLabel !== '' && <div style={{ fontSize: 36, color: '#374151' }}>{priceLabel}</div>}
+        <div style={{ fontSize: 22, color: '#6b7280' }}>Kue kering premium - Balikpapan</div>
       </div>
     ),
     size,

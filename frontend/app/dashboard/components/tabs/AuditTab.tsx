@@ -2,8 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import { AlertCircle, ChevronLeft, ChevronRight, Loader2, RefreshCw } from 'lucide-react';
-import { supabase } from '@/lib/supabase';
-import { API_URL } from '@/lib/api';
+import { apiFetch } from '@/lib/api';
 import { Button } from '@/components/ui/button';
 import {
   Table,
@@ -35,12 +34,14 @@ interface AuditResponse {
 
 const ACTION_LABELS: Record<string, string> = {
   update_order_status: 'Ubah Status Pesanan',
+  create_shipment: 'Atur Pengiriman',
   request_shipment: 'Atur Pengiriman',
   cancel_order: 'Batalkan Pesanan',
   create_product: 'Tambah Produk',
   update_product: 'Edit Produk',
   delete_product: 'Hapus Produk',
   create_admin: 'Tambah Admin',
+  update_admin_name: 'Ubah Nama Admin',
   delete_admin: 'Hapus Admin',
   create_promo: 'Tambah Promo',
   update_promo: 'Edit Promo',
@@ -48,6 +49,7 @@ const ACTION_LABELS: Record<string, string> = {
   create_banner: 'Tambah Banner',
   update_banner: 'Edit Banner',
   delete_banner: 'Hapus Banner',
+  seed_local_database: 'Seed Database Lokal',
 };
 
 const ENTITY_FILTERS = [
@@ -101,19 +103,17 @@ export default function AuditTab() {
       setIsLoading(true);
       setError(null);
       try {
-        const { data: { session } } = await supabase.auth.getSession();
         const params = new URLSearchParams({
           page: String(currentPage),
           limit: String(ITEMS_PER_PAGE),
         });
         if (entityFilter) params.set('entity_type', entityFilter);
 
-        const res = await fetch(`${API_URL}/audit/logs?${params}`, {
-          headers: {
-            ...(session?.access_token ? { Authorization: `Bearer ${session.access_token}` } : {}),
-          },
-          signal: controller.signal,
-        });
+        const res = await apiFetch(
+          `/audit/logs?${params}`,
+          { signal: controller.signal },
+          15000,
+        );
         const body = (await res.json().catch(() => ({}))) as Partial<AuditResponse> & {
           error?: string;
           message?: string;

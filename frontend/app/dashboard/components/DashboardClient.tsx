@@ -3,7 +3,7 @@
 import { useState, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 
-import { supabase } from '@/lib/supabase';
+import { useAuth } from '@/lib/auth-context';
 import dynamic from 'next/dynamic';
 import type { Role, Tab } from '@/types/dashboard';
 
@@ -16,57 +16,39 @@ import Sidebar from './Sidebar';
 
 export default function DashboardClient() {
   const router = useRouter();
-  const [role, setRole] = useState<Role | null>(null);
-  const [activeTab, setActiveTab] = useState<Tab>('orders');
-  const [isLoading, setIsLoading] = useState(true);
+  const { user, role: authRole, loading: authLoading } = useAuth();
+  const normalizedRole = authRole?.toLowerCase();
+  const role: Role | null =
+    normalizedRole === 'admin' || normalizedRole === 'owner' ? (normalizedRole as Role) : null;
+  const [selectedTab, setSelectedTab] = useState<Tab | null>(null);
   const [sidebarOpen, setSidebarOpen] = useState(false);
 
+  const activeTab: Tab = selectedTab ?? (role === 'owner' ? 'overview' : 'orders');
+
   useEffect(() => {
-    let isMounted = true;
-    const checkAccess = async () => {
-      try {
-        const { data: { session } } = await supabase.auth.getSession();
-        if (!session?.user?.email) {
-          if (isMounted) router.replace('/login');
-          return;
-        }
-        const { data: profile, error: profileError } = await supabase
-          .from('users')
-          .select('role')
-          .eq('id_user', session.user.id)
-          .maybeSingle();
-        const normalizedRole = profile?.role?.toLowerCase();
-        if (profileError || !profile || (normalizedRole !== 'admin' && normalizedRole !== 'owner')) {
-          if (isMounted) router.replace('/');
-          return;
-        }
-        if (!isMounted) return;
-        const userRole = normalizedRole as Role;
-        setRole(userRole);
-        setActiveTab(userRole === 'owner' ? 'overview' : 'orders');
-      } catch {
-        if (isMounted) router.replace('/login');
-      } finally {
-        if (isMounted) setIsLoading(false);
-      }
-    };
-    void checkAccess();
-    return () => { isMounted = false; };
-  }, [router]);
+    if (authLoading) return;
+    if (!user) {
+      router.replace('/login');
+      return;
+    }
+    if (!role) {
+      router.replace('/');
+    }
+  }, [authLoading, user, role, router]);
 
   const handleSetActiveTab = (tab: string) => {
     if (!role) return;
     const requested = tab as Tab;
     if (role === 'admin') {
-      setActiveTab(requested === 'products' || requested === 'orders' ? requested : 'orders');
+      setSelectedTab(requested === 'products' || requested === 'orders' ? requested : 'orders');
       return;
     }
     if (role === 'owner') {
-      setActiveTab(['overview', 'products', 'orders', 'settings', 'audit'].includes(requested) ? requested : 'overview');
+      setSelectedTab(['overview', 'products', 'orders', 'settings', 'audit'].includes(requested) ? requested : 'overview');
     }
   };
 
-  if (isLoading || !role) {
+  if (authLoading || !role) {
     return (
       <div className="min-h-screen flex items-center justify-center">
         <div className="animate-shimmer text-gray-500 font-medium flex items-center gap-2">

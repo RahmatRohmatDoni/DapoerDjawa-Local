@@ -47,7 +47,7 @@ export default function Contact() {
                 className="group flex items-start gap-5 rounded-2xl border border-gray-100 bg-gray-50 p-5 transition-all hover:border-gray-300 hover:bg-white hover:shadow-md"
               >
                 <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-white border border-gray-200 shadow-sm">
-                  <Image src={channel.icon} alt={channel.name} width={28} height={28} className="h-7 w-7" />
+                  <Image src={channel.icon} alt={channel.name} width={28} height={28} className="h-7 w-7 shrink-0 object-contain" />
                 </div>
                 <div className="flex-1 min-w-0">
                   <h3 className="text-base font-bold text-gray-900 group-hover:text-black">{channel.name}</h3>

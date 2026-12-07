@@ -2,55 +2,78 @@
 import { notFound, permanentRedirect } from 'next/navigation';
 
 import { Footer } from '@/components/layout/Footer';
-import { API_URL, safeJson } from '@/lib/api';
+import { SERVER_API_URL, safeJson } from '@/lib/api';
 import { escapeJsonLd } from '@/lib/sanitize';
-import { STORE_NAME } from '@/lib/store-defaults';
-import { getPublicServerSupabase } from '@/lib/supabase-server';
+import { STORE_DOMAIN, STORE_NAME } from '@/lib/store-defaults';
 import DetailClient from './components/DetailClient';
 
-export const revalidate = 300; // Revalidate every 5 minutes
+export const dynamic = 'force-dynamic';
 
-const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+interface ProductApiDetail {
+  product: {
+    id: string;
+    nama_produk: string;
+    deskripsi: string | null;
+    slug: string;
+    foto_2: string | null;
+  };
+  variants: Array<{
+    id: string;
+    produk_id: string;
+    ukuran: string;
+    price: number;
+    stok: number;
+    berat: number;
+    tinggi: number;
+    diameter: number;
+    img: string | null;
+    foto_2: string | null;
+    foto_3: string | null;
+  }>;
+  reviews: Array<{
+    id: string;
+    produk_id: string;
+    varian_id: string | null;
+    user_id: string;
+    user_name: string;
+    rating: number;
+    comment: string;
+    reply: string | null;
+    created_at: string;
+  }>;
+  matchedByUuid: boolean;
+}
 
-/** Lookup product by slug or UUID. If UUID, redirect to slug. */
-async function resolveProduct(idOrSlug: string) {
-  const supabase = getPublicServerSupabase();
-  const isUuid = UUID_RE.test(idOrSlug);
-
-  if (isUuid) {
-    // UUID access - lookup and redirect to slug
-    const { data } = await supabase.from('produk').select('slug').eq('id', idOrSlug).single();
-    if (data?.slug) {
-      permanentRedirect(`/product/${data.slug}`);
-    }
-    // No slug yet (migration not run) - fall through to UUID lookup
-    return supabase.from('produk').select('*').eq('id', idOrSlug).single();
+async function fetchProductDetail(idOrSlug: string): Promise<ProductApiDetail | null> {
+  try {
+    const res = await fetch(`${SERVER_API_URL}/public/products/${encodeURIComponent(idOrSlug)}`, {
+      cache: 'no-store',
+      signal: AbortSignal.timeout(5000),
+    });
+    if (!res.ok) return null;
+    return await safeJson<ProductApiDetail | null>(res, null);
+  } catch {
+    return null;
   }
-
-  // Slug access - canonical
-  return supabase.from('produk').select('*').eq('slug', idOrSlug).single();
 }
 
 export async function generateMetadata({ params }: { params: Promise<{ id: string }> }): Promise<Metadata> {
   const { id } = await params;
   if (!id) return { title: 'URL Tidak Valid' };
 
-  const supabase = getPublicServerSupabase();
-  const isUuid = UUID_RE.test(id);
-  const query = isUuid
-    ? supabase.from('produk').select('nama_produk, deskripsi, slug, produk_varian(price)').eq('id', id).single()
-    : supabase.from('produk').select('nama_produk, deskripsi, slug, produk_varian(price)').eq('slug', id).single();
+  const detail = await fetchProductDetail(id);
+  if (!detail?.product) notFound();
 
-  const { data } = await query;
-  if (!data) notFound();
-
-  const slug = data.slug || id;
-  const title = data.nama_produk;
-  const description = data.deskripsi
-    ? data.deskripsi.slice(0, data.deskripsi.lastIndexOf(' ', 150) > 80 ? data.deskripsi.lastIndexOf(' ', 150) : 150)
+  const slug = detail.product.slug || id;
+  const title = detail.product.nama_produk;
+  const desc = detail.product.deskripsi?.trim() || '';
+  const description = desc
+    ? desc.length <= 150
+      ? desc
+      : desc.slice(0, desc.lastIndexOf(' ', 150) > 80 ? desc.lastIndexOf(' ', 150) : 150).trim()
     : `Kue kering premium dari ${STORE_NAME}`;
 
-  const prices = ((data.produk_varian as Array<{ price: number }> | null) ?? [])
+  const prices = detail.variants
     .map((v) => Number(v.price))
     .filter((p) => Number.isFinite(p) && p > 0);
   const minPrice = prices.length > 0 ? Math.min(...prices) : null;
@@ -79,37 +102,41 @@ export async function generateMetadata({ params }: { params: Promise<{ id: strin
 
 export default async function DetailPage({ params }: { params: Promise<{ id: string }> }) {
   const { id: idOrSlug } = await params;
+  const detail = await fetchProductDetail(idOrSlug);
 
-  const produkRes = await resolveProduct(idOrSlug);
-
-  if (!produkRes.data) {
+  if (!detail?.product) {
     notFound();
   }
 
-  const productId = produkRes.data.id;
+  if (detail.matchedByUuid && detail.product.slug) {
+    permanentRedirect(`/product/${detail.product.slug}`);
+  }
 
-  const supabase = getPublicServerSupabase();
-  const [varianRes, reviewsRes] = await Promise.all([
-    supabase.from('produk_varian').select('*').eq('produk_id', productId),
-    supabase.from('reviews').select('*').eq('produk_id', productId).order('created_at', { ascending: false }),
-  ]);
-
+  const productId = detail.product.id;
   const product = {
-    id: produkRes.data.id,
-    nama_produk: produkRes.data.nama_produk,
-    deskripsi: produkRes.data.deskripsi,
-    foto_2: produkRes.data.foto_2,
-    foto_3: (varianRes.data || [])[0]?.foto_3 ?? null,
-    variants: varianRes.data || [],
+    id: detail.product.id,
+    nama_produk: detail.product.nama_produk,
+    deskripsi: detail.product.deskripsi ?? '',
+    foto_2: detail.product.foto_2,
+    foto_3: detail.variants[0]?.foto_3 ?? null,
+    variants: detail.variants,
   };
 
-  let fpGrowthProducts: Array<{ id: string; slug?: string; name: string; price: number; image: string; confidence: number; support: number }> = [];
+  let fpGrowthProducts: Array<{
+    id: string;
+    slug?: string;
+    name: string;
+    price: number;
+    image: string;
+    confidence: number;
+    support: number;
+  }> = [];
   let recommendationSource = 'none';
 
   try {
     const recRes = await fetch(
-      `${API_URL}/analytics/recommendations?product=${encodeURIComponent(product.nama_produk)}`,
-      { next: { revalidate: 300 }, signal: AbortSignal.timeout(5000) }
+      `${SERVER_API_URL}/analytics/recommendations?product=${encodeURIComponent(product.nama_produk)}`,
+      { cache: 'no-store', signal: AbortSignal.timeout(5000) },
     );
     if (recRes.ok) {
       const recData = await safeJson<{
@@ -128,31 +155,37 @@ export default async function DetailPage({ params }: { params: Promise<{ id: str
   }
 
   let fallbackProducts: Array<{ id: string; slug: string; name: string; price: number; image: string }> = [];
-
-  {
-    const excludeIds = [productId, ...fpGrowthProducts.map(p => p.id)];
-
-    const { data: randomRes } = await supabase
-      .from('produk')
-      .select('id, nama_produk, slug')
-      .not('id', 'in', `(${excludeIds.join(',')})`)
-      .limit(5);
-
-    const fallbackIds = (randomRes || []).map(r => r.id);
-    const { data: fallbackVariants } = fallbackIds.length > 0
-      ? await supabase.from('produk_varian').select('produk_id, price, img').in('produk_id', fallbackIds)
-      : { data: [] };
-
-    fallbackProducts = (randomRes || []).map(rp => {
-      const variant = fallbackVariants?.find(v => v.produk_id === rp.id);
-      return {
-        id: rp.id,
-        slug: (rp as typeof rp & { slug?: string }).slug || rp.id,
-        name: rp.nama_produk,
-        price: variant?.price || 0,
-        image: variant?.img || '/placeholder.png'
-      };
+  try {
+    const excludeSet = new Set([productId, ...fpGrowthProducts.map((p) => p.id)]);
+    const listRes = await fetch(`${SERVER_API_URL}/public/products?exclude=${encodeURIComponent(productId)}&limit=10`, {
+      cache: 'no-store',
+      signal: AbortSignal.timeout(5000),
     });
+    if (listRes.ok) {
+      const listJson = await safeJson<{
+        data?: Array<{
+          id: string;
+          nama_produk: string;
+          slug?: string | null;
+          produk_varian: Array<{ price: number; img: string | null }>;
+        }>;
+      }>(listRes, {});
+      fallbackProducts = (listJson.data ?? [])
+        .filter((rp) => !excludeSet.has(rp.id))
+        .slice(0, 5)
+        .map((rp) => {
+          const variant = rp.produk_varian?.[0];
+          return {
+            id: rp.id,
+            slug: rp.slug || rp.id,
+            name: rp.nama_produk,
+            price: variant?.price || 0,
+            image: variant?.img || '/placeholder.png',
+          };
+        });
+    }
+  } catch {
+    fallbackProducts = [];
   }
 
   const offers = product.variants.map((v) => ({
@@ -164,11 +197,14 @@ export default async function DetailPage({ params }: { params: Promise<{ id: str
     itemCondition: 'https://schema.org/NewCondition',
   }));
 
-  const primaryImage =
+  const rawPrimaryImage =
     product.foto_2 ||
     product.variants.find((v) => v.foto_2)?.foto_2 ||
     product.variants.find((v) => v.img)?.img ||
     undefined;
+  const primaryImage = rawPrimaryImage?.startsWith('/')
+    ? `${STORE_DOMAIN}${rawPrimaryImage}`
+    : rawPrimaryImage;
 
   const jsonLd = {
     '@context': 'https://schema.org',
@@ -200,7 +236,7 @@ export default async function DetailPage({ params }: { params: Promise<{ id: str
       <main className="mx-auto max-w-360 px-4 md:px-6 pt-24 md:pt-32 pb-10 md:pb-16">
         <DetailClient
           product={product}
-          initialReviews={reviewsRes.data || []}
+          initialReviews={detail.reviews}
           fpGrowthProducts={fpGrowthProducts}
           fallbackProducts={fallbackProducts}
           recommendationSource={recommendationSource}

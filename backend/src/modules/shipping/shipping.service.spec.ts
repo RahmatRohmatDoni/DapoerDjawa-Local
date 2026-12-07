@@ -1,35 +1,48 @@
-import { Test, TestingModule } from '@nestjs/testing';
+import { BadGatewayException, BadRequestException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { BadGatewayException } from '@nestjs/common';
+import { Test, TestingModule } from '@nestjs/testing';
+import { plainToInstance } from 'class-transformer';
+import { validateSync } from 'class-validator';
 
+import { PrismaService } from '../../prisma/prisma.service';
+import { RatesDto } from './dto/rates.dto';
 import { ShippingService } from './shipping.service';
 
 describe('ShippingService', () => {
-  let service: ShippingService;
-
   const originalFetch = global.fetch;
 
-  beforeEach(async () => {
+  const createService = async (provider: 'mock' | 'biteship') => {
+    const prisma = {
+      shippingArea: {
+        findUnique: jest.fn(),
+        findMany: jest.fn(),
+      },
+    };
+    const configService = {
+      get: jest.fn((key: string, fallback?: string) => {
+        if (key === 'SHIPPING_PROVIDER') return provider;
+        if (key === 'BITESHIP_ORIGIN_AREA_ID') return 'ORIGIN_AREA_123';
+        return fallback;
+      }),
+      getOrThrow: jest.fn((key: string) => {
+        if (key === 'BITESHIP_API_KEY') return 'biteship-test-key';
+        if (key === 'BITESHIP_ORIGIN_AREA_ID') return 'ORIGIN_AREA_123';
+        throw new Error(`Missing config: ${key}`);
+      }),
+    };
+
     const module: TestingModule = await Test.createTestingModule({
       providers: [
         ShippingService,
-        {
-          provide: ConfigService,
-          useValue: {
-            get: jest.fn((key: string, fallback?: string) => {
-              if (key === 'BITESHIP_ORIGIN_AREA_ID') return 'ORIGIN_AREA_123';
-              return fallback;
-            }),
-            getOrThrow: jest.fn((key: string) => {
-              if (key === 'BITESHIP_API_KEY') return 'biteship-test-key';
-              throw new Error(`Missing config: ${key}`);
-            }),
-          },
-        },
+        { provide: ConfigService, useValue: configService },
+        { provide: PrismaService, useValue: prisma },
       ],
     }).compile();
 
-    service = module.get<ShippingService>(ShippingService);
+    return { service: module.get<ShippingService>(ShippingService), prisma };
+  };
+
+  beforeEach(() => {
     global.fetch = jest.fn();
   });
 
@@ -38,231 +51,158 @@ describe('ShippingService', () => {
     global.fetch = originalFetch;
   });
 
-  // ───── getRates ─────
+  describe('mock mode (default offline)', () => {
+    it('calculates deterministic offline rates from Prisma shipping_areas zone', async () => {
+      const { service, prisma } = await createService('mock');
+      prisma.shippingArea.findUnique.mockResolvedValue({
+        id: 'IDNP15IDNC26IDND277',
+        zone: 'balikpapan_local',
+      });
 
-  describe('getRates', () => {
-    it('should return mapped rates for valid response', async () => {
+      const res = await service.getRates('IDNP15IDNC26IDND277', 800, 14, 14, 11);
+
+      expect(global.fetch).not.toHaveBeenCalled();
+      expect(res.data.length).toBe(7);
+      expect(res.data[0]).toEqual({
+        id: 'jne-reg',
+        code: 'jne',
+        name: 'JNE - REG',
+        cost: 9000,
+        estimation: '1 - 2 hari',
+      });
+    });
+
+    it('applies volumetric weight when larger than actual weight and rejects unknown area IDs', async () => {
+      const { service, prisma } = await createService('mock');
+      prisma.shippingArea.findUnique.mockResolvedValueOnce({
+        id: 'IDNP6IDNC152IDND123',
+        zone: 'jawa',
+      });
+
+      // 30*30*20 / 6000 = 3 kg vs 1 kg actual
+      const res = await service.getRates('IDNP6IDNC152IDND123', 1000, 30, 30, 20);
+      const jneReg = res.data.find((r) => r.id === 'jne-reg');
+      expect(jneReg?.cost).toBe(28000 * 3);
+
+      prisma.shippingArea.findUnique.mockResolvedValueOnce(null);
+      await expect(service.getRates('UNKNOWN_AREA', 1000, 30, 30, 20)).rejects.toThrow(
+        BadRequestException,
+      );
+    });
+
+    it('rejects null numeric fields in RatesDto while allowing omitted fields', () => {
+      const validMinimal = plainToInstance(RatesDto, { destination: 'AREA_1' });
+      expect(validateSync(validMinimal)).toHaveLength(0);
+
+      const nullNumerics = plainToInstance(RatesDto, {
+        destination: 'AREA_1',
+        weight: null,
+        length: null,
+        width: null,
+        height: null,
+        itemValue: null,
+      });
+      expect(validateSync(nullNumerics).map((e) => e.property).sort()).toEqual([
+        'height',
+        'itemValue',
+        'length',
+        'weight',
+        'width',
+      ]);
+    });
+
+    it('searches offline Prisma shipping_areas and caches normalized queries', async () => {
+      const { service, prisma } = await createService('mock');
+      prisma.shippingArea.findMany.mockResolvedValue([
+        {
+          id: 'IDNP15IDNC26IDND277',
+          label: 'Balikpapan Selatan, Kota Balikpapan, Kalimantan Timur 76114',
+        },
+      ]);
+
+      expect((await service.searchAreas('ab')).data).toEqual([]);
+      expect((await service.searchAreas('a'.repeat(101))).data).toEqual([]);
+
+      const first = await service.searchAreas('  Balikpapan  ');
+      const second = await service.searchAreas('balikpapan');
+
+      expect(prisma.shippingArea.findMany).toHaveBeenCalledTimes(1);
+      expect(first.data).toHaveLength(1);
+      expect(second.data).toEqual(first.data);
+    });
+  });
+
+  describe('biteship mode (live API adapter)', () => {
+    it('maps valid Biteship rates response', async () => {
+      const { service } = await createService('biteship');
       (global.fetch as jest.Mock).mockResolvedValue({
         ok: true,
         json: jest.fn().mockResolvedValue({
           pricing: [
             {
               courier_code: 'jne',
+              courier_name: 'JNE',
+              courier_service_code: 'reg',
               courier_service_name: 'REG',
               price: 15000,
               shipment_duration_range: '2-3',
               shipment_duration_unit: 'days',
             },
-            {
-              courier_code: 'sicepat',
-              courier_service_name: 'Regular',
-              price: 12000,
-              shipment_duration_range: '3-4',
-              shipment_duration_unit: 'days',
-            },
           ],
         }),
       });
 
-      const result = await service.getRates('DEST_AREA_456');
+      const result = await service.getRates('DEST_456', 1000, 20, 20, 15, 100000);
 
-      expect(result.data).toHaveLength(2);
-      expect(result.data[0]).toEqual({
-        id: 'jne-REG',
-        code: 'jne',
-        name: 'JNE - REG',
-        cost: 15000,
-        estimation: '2-3 days',
-      });
-      expect(result.data[1].code).toBe('sicepat');
+      expect(result.data).toEqual([
+        {
+          id: 'jne-reg',
+          code: 'jne',
+          name: 'JNE - REG',
+          cost: 15000,
+          estimation: '2-3 days',
+        },
+      ]);
     });
 
-    it('should return empty data with error message on non-ok response', async () => {
-      (global.fetch as jest.Mock).mockResolvedValue({
+    it('throws BadGatewayException on Biteship HTTP error or network failure', async () => {
+      const { service } = await createService('biteship');
+      (global.fetch as jest.Mock).mockResolvedValueOnce({
         ok: false,
         status: 500,
-        json: jest.fn().mockResolvedValue({}),
+        statusText: 'Internal Server Error',
+        json: jest.fn().mockResolvedValue({ error: 'Upstream fail' }),
       });
+      await expect(service.getRates('DEST_456')).rejects.toThrow(BadGatewayException);
 
-      const result = await service.getRates('DEST_AREA_456');
-
-      expect(result.data).toEqual([]);
-      expect(result.error).toBeDefined();
+      (global.fetch as jest.Mock).mockRejectedValueOnce(new Error('ECONNREFUSED'));
+      await expect(service.getRates('DEST_456')).rejects.toThrow(BadGatewayException);
     });
 
-    it('should throw BadGatewayException on timeout (AbortError)', async () => {
-      const abortError = new DOMException('signal timed out', 'AbortError');
-      (global.fetch as jest.Mock).mockRejectedValue(abortError);
-
-      await expect(service.getRates('DEST_AREA_456')).rejects.toThrow(BadGatewayException);
-    });
-
-    it('should throw BadGatewayException on network error', async () => {
-      (global.fetch as jest.Mock).mockRejectedValue(new Error('ECONNREFUSED'));
-
-      await expect(service.getRates('DEST_AREA_456')).rejects.toThrow(BadGatewayException);
-    });
-
-    it('should return empty data when pricing is null/empty', async () => {
-      (global.fetch as jest.Mock).mockResolvedValue({
-        ok: true,
-        json: jest.fn().mockResolvedValue({ pricing: [] }),
-      });
-
-      const result = await service.getRates('DEST_AREA_456');
-
-      expect(result.data).toEqual([]);
-    });
-
-    it('should pass custom weight/dimensions to payload', async () => {
-      (global.fetch as jest.Mock).mockResolvedValue({
-        ok: true,
-        json: jest.fn().mockResolvedValue({ pricing: [] }),
-      });
-
-      await service.getRates('DEST', 1000, 20, 20, 15, 100000);
-
-      const body = JSON.parse((global.fetch as jest.Mock).mock.calls[0][1].body);
-      expect(body.items[0].weight).toBe(1000);
-      expect(body.items[0].length).toBe(20);
-      expect(body.items[0].width).toBe(20);
-      expect(body.items[0].height).toBe(15);
-      expect(body.items[0].value).toBe(100000);
-    });
-
-    it('should throw BadGatewayException on TimeoutError and non-JSON response', async () => {
-      (global.fetch as jest.Mock).mockRejectedValueOnce(new DOMException('timed out', 'TimeoutError'));
-      await expect(service.getRates('DEST_AREA_456')).rejects.toThrow(BadGatewayException);
-
+    it('maps Biteship areas search and handles upstream errors', async () => {
+      const { service } = await createService('biteship');
       (global.fetch as jest.Mock).mockResolvedValueOnce({
         ok: true,
-        json: jest.fn().mockRejectedValue(new SyntaxError('bad json')),
-      });
-      await expect(service.getRates('DEST_AREA_456')).rejects.toThrow(BadGatewayException);
-    });
-
-    it('should handle non-array pricing gracefully', async () => {
-      (global.fetch as jest.Mock).mockResolvedValue({
-        ok: true,
-        json: jest.fn().mockResolvedValue({ pricing: 'unexpected' }),
-      });
-      const result = await service.getRates('DEST_AREA_456');
-      expect(result.data).toEqual([]);
-    });
-  });
-
-  // ───── searchAreas ─────
-
-  describe('searchAreas', () => {
-    it('should return empty data for short search term', async () => {
-      const result = await service.searchAreas('ab');
-
-      expect(result.data).toEqual([]);
-      expect(global.fetch).not.toHaveBeenCalled();
-    });
-
-    it('should return mapped areas for valid search', async () => {
-      (global.fetch as jest.Mock).mockResolvedValue({
-        ok: true,
         json: jest.fn().mockResolvedValue({
-          areas: [
-            {
-              id: 'area-1',
-              name: 'Kebayoran Baru',
-              administrative_division_level_1_name: 'DKI Jakarta',
-              administrative_division_level_2_name: 'Jakarta Selatan',
-            },
-          ],
+          areas: [{ id: 'area-1', name: 'Kebayoran Baru, Jakarta Selatan' }],
         }),
       });
 
-      const result = await service.searchAreas('kebayoran');
+      const res = await service.searchAreas('kebayoran');
+      expect(res.data).toEqual([
+        {
+          id: 'area-1',
+          name: 'Kebayoran Baru, Jakarta Selatan',
+          label: 'Kebayoran Baru, Jakarta Selatan',
+        },
+      ]);
 
-      expect(result.data).toHaveLength(1);
-      expect(result.data[0]).toEqual({
-        id: 'area-1',
-        name: 'Kebayoran Baru',
-        label: 'Kebayoran Baru, Jakarta Selatan, DKI Jakarta',
-      });
-    });
-
-    it('should return cached result on second call', async () => {
-      (global.fetch as jest.Mock).mockResolvedValue({
-        ok: true,
-        json: jest.fn().mockResolvedValue({
-          areas: [{ id: 'a1', name: 'Test', administrative_division_level_1_name: 'P1', administrative_division_level_2_name: 'P2' }],
-        }),
-      });
-
-      // First call — hits API
-      await service.searchAreas('testarea');
-      expect(global.fetch).toHaveBeenCalledTimes(1);
-
-      // Second call — should use cache, not fetch again
-      const result2 = await service.searchAreas('testarea');
-      expect(global.fetch).toHaveBeenCalledTimes(1);
-      expect(result2.data).toHaveLength(1);
-    });
-
-    it('should return empty data with error on non-ok response', async () => {
-      (global.fetch as jest.Mock).mockResolvedValue({
+      (global.fetch as jest.Mock).mockResolvedValueOnce({
         ok: false,
         status: 403,
-        json: jest.fn().mockResolvedValue({}),
+        json: jest.fn().mockResolvedValue({ error: 'Forbidden' }),
       });
-
-      const result = await service.searchAreas('somewhere');
-
-      expect(result.data).toEqual([]);
-      expect('error' in result ? result.error : undefined).toBeDefined();
-    });
-
-    it('should throw BadGatewayException on timeout', async () => {
-      const abortError = new DOMException('signal timed out', 'AbortError');
-      (global.fetch as jest.Mock).mockRejectedValue(abortError);
-
-      await expect(service.searchAreas('somewhere')).rejects.toThrow(BadGatewayException);
-    });
-
-    it('should throw BadGatewayException on generic fetch error', async () => {
-      (global.fetch as jest.Mock).mockRejectedValue(new TypeError('Failed to fetch'));
-
-      await expect(service.searchAreas('somewhere')).rejects.toThrow(BadGatewayException);
-    });
-
-    it('should handle empty areas array', async () => {
-      (global.fetch as jest.Mock).mockResolvedValue({
-        ok: true,
-        json: jest.fn().mockResolvedValue({ areas: [] }),
-      });
-
-      const result = await service.searchAreas('nowhere');
-      expect(result.data).toEqual([]);
-    });
-
-    it('should normalize whitespace & case for searchAreas cache key and handle non-JSON responses', async () => {
-      (global.fetch as jest.Mock).mockResolvedValueOnce({
-        ok: true,
-        json: jest.fn().mockResolvedValue({
-          areas: [{ id: 'a1', name: 'Balikpapan', administrative_division_level_1_name: 'Kaltim', administrative_division_level_2_name: 'Balikpapan' }],
-        }),
-      });
-
-      await service.searchAreas('  Balikpapan  ');
-      const cached = await service.searchAreas('balikpapan');
-      expect(global.fetch).toHaveBeenCalledTimes(1);
-      expect(cached.data).toHaveLength(1);
-
-      // Overly long search string safely returns empty without calling API
-      expect((await service.searchAreas('a'.repeat(101))).data).toEqual([]);
-      expect(global.fetch).toHaveBeenCalledTimes(1);
-
-      // Non-JSON response throws BadGatewayException
-      (global.fetch as jest.Mock).mockResolvedValueOnce({
-        ok: true,
-        json: jest.fn().mockRejectedValue(new SyntaxError('<html>502</html>')),
-      });
-      await expect(service.searchAreas('surabaya')).rejects.toThrow(BadGatewayException);
+      await expect(service.searchAreas('bandung')).rejects.toThrow(BadGatewayException);
     });
   });
 });

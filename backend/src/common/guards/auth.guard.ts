@@ -4,60 +4,138 @@ import {
   ForbiddenException,
   Injectable,
   InternalServerErrorException,
-  Logger,
+  ServiceUnavailableException,
   UnauthorizedException,
 } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import { Reflector } from '@nestjs/core';
-
-import { SupabaseService } from '../../config/supabase.config';
+import { Prisma } from '@prisma/client';
+import { Request } from 'express';
+import * as jwt from 'jsonwebtoken';
+import { PrismaService } from '../../prisma/prisma.service';
+import { CurrentUserPayload, Role } from '../../types';
 import { ROLES_KEY } from '../decorators/roles.decorator';
+
+export const ACCESS_TOKEN_COOKIE = 'dd_access_token';
+export const REFRESH_TOKEN_COOKIE = 'dd_refresh_token';
+
+export interface AccessTokenClaims {
+  sub: string;
+  email: string;
+  role: string;
+  tv: number;
+}
 
 @Injectable()
 export class AuthGuard implements CanActivate {
-  private readonly logger = new Logger(AuthGuard.name);
-
   constructor(
-    private supabase: SupabaseService,
-    private reflector: Reflector,
+    private readonly prisma: PrismaService,
+    private readonly configService: ConfigService,
+    private readonly reflector: Reflector,
   ) {}
 
-  async canActivate(ctx: ExecutionContext): Promise<boolean> {
-    const request = ctx.switchToHttp().getRequest();
-    const authHeader = request.headers['authorization'];
-    if (typeof authHeader !== 'string' || !authHeader) {
-      throw new UnauthorizedException('Authorization header diperlukan');
-    }
-    if (!authHeader.toLowerCase().startsWith('bearer ')) {
-      throw new UnauthorizedException('Format authorization header tidak valid');
-    }
-    const token = authHeader.substring(7).trim();
-    if (!token) throw new UnauthorizedException('Token tidak valid');
+  async canActivate(context: ExecutionContext): Promise<boolean> {
+    const request = context.switchToHttp().getRequest<Request & { user?: CurrentUserPayload }>();
 
-    const { data: { user }, error } = await this.supabase.adminClient.auth.getUser(token);
-    if (error || !user) throw new UnauthorizedException('Token tidak valid');
-
-    const { data: profile, error: profileError } = await this.supabase.adminClient
-      .from('users')
-      .select('role, nama_user, email')
-      .eq('id_user', user.id)
-      .maybeSingle();
-
-    if (profileError) {
-      this.logger.error(`Failed to fetch user profile for ${user.id}: ${profileError.message}`);
-      throw new InternalServerErrorException('Gagal memverifikasi profil pengguna');
+    const token = this.extractToken(request);
+    if (!token) {
+      throw new UnauthorizedException('Sesi tidak ditemukan. Silakan login terlebih dahulu.');
     }
 
-    const normalizedRole = profile?.role ? String(profile.role).trim().toLowerCase() : undefined;
-    request.user = { ...user, role: normalizedRole, nama_user: profile?.nama_user };
+    const secret = this.configService.get<string>('JWT_SECRET');
+    if (!secret) {
+      throw new InternalServerErrorException('Konfigurasi autentikasi server belum siap');
+    }
 
-    const requiredRoles = this.reflector.getAllAndOverride<string[]>(ROLES_KEY, [
-      ctx.getHandler(),
-      ctx.getClass(),
+    let payload: AccessTokenClaims;
+    try {
+      const decoded = jwt.verify(token, secret, { algorithms: ['HS256'] });
+      if (!decoded || typeof decoded !== 'object' || typeof decoded.sub !== 'string') {
+        throw new UnauthorizedException('Token tidak valid');
+      }
+      payload = decoded as AccessTokenClaims;
+    } catch {
+      throw new UnauthorizedException('Token tidak valid atau kedaluwarsa');
+    }
+
+    let profile: {
+      id_user: string;
+      email: string;
+      role: string;
+      is_active: boolean;
+      email_verified_at: Date | null;
+      token_version: number;
+    } | null;
+
+    try {
+      profile = await this.prisma.user.findUnique({
+        where: { id_user: payload.sub },
+        select: {
+          id_user: true,
+          email: true,
+          role: true,
+          is_active: true,
+          email_verified_at: true,
+          token_version: true,
+        },
+      });
+    } catch (err) {
+      if (err instanceof Prisma.PrismaClientInitializationError) {
+        throw new ServiceUnavailableException('Layanan database sedang tidak tersedia');
+      }
+      throw new InternalServerErrorException('Gagal memverifikasi sesi pengguna');
+    }
+
+    if (!profile || !profile.is_active) {
+      throw new UnauthorizedException('Akun tidak ditemukan atau dinonaktifkan');
+    }
+
+    if (!profile.email_verified_at) {
+      throw new UnauthorizedException('Email belum diverifikasi');
+    }
+
+    if (
+      typeof payload.tv !== 'number' ||
+      !Number.isInteger(payload.tv) ||
+      profile.token_version !== payload.tv
+    ) {
+      throw new UnauthorizedException('Sesi telah dicabut. Silakan login kembali.');
+    }
+
+    const normalizedRole = profile.role.trim().toLowerCase();
+    const requiredRoles = this.reflector.getAllAndOverride<Role[]>(ROLES_KEY, [
+      context.getHandler(),
+      context.getClass(),
     ]);
-    const normalizedRequired = requiredRoles?.map((r) => r.toLowerCase());
-    if (normalizedRequired?.length && (!normalizedRole || !normalizedRequired.includes(normalizedRole))) {
-      throw new ForbiddenException('Akses ditolak — role tidak sesuai');
+
+    if (requiredRoles && requiredRoles.length > 0) {
+      const normalizedAllowed = requiredRoles.map((r) => r.toLowerCase());
+      if (!normalizedAllowed.includes(normalizedRole)) {
+        throw new ForbiddenException('Anda tidak memiliki izin untuk mengakses fitur ini');
+      }
     }
+
+    request.user = {
+      id: profile.id_user,
+      email: profile.email,
+      role: normalizedRole,
+    };
+
     return true;
+  }
+
+  private extractToken(request: Request): string | null {
+    const cookieToken = request.cookies?.[ACCESS_TOKEN_COOKIE];
+    if (typeof cookieToken === 'string' && cookieToken.trim().length > 0) {
+      return cookieToken.trim();
+    }
+
+    const authHeader = request.headers.authorization;
+    if (authHeader && authHeader.startsWith('Bearer ')) {
+      const bearer = authHeader.slice(7).trim();
+      return bearer.length > 0 ? bearer : null;
+    }
+
+    return null;
   }
 }

@@ -10,7 +10,7 @@ export interface ProductVariant { id: string; ukuran: string; }
 export interface ProductDisplay { id: string; variants: ProductVariant[]; }
 export interface Review {
   id: string; user_id: string; user_name: string; rating: number;
-  comment: string; created_at: string; varian_id: string; reply?: string | null;
+  comment: string; created_at: string; varian_id?: string | null; reply?: string | null;
 }
 
 interface ReviewSectionProps {
