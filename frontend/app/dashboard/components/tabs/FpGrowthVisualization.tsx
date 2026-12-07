@@ -38,6 +38,7 @@ export interface FpGrowthProcessData {
     supportPercent: string;
     confidencePercent: string;
     liftRatio: string;
+    selectedForBundling?: boolean;
   }>;
 }
 
@@ -94,6 +95,7 @@ function TreeNode({ node, depth = 0 }: { node: FpTreeNode; depth?: number }) {
 
 function FpGrowthVisualization({ processData }: Props) {
   const [openSteps, setOpenSteps] = useState<Set<number>>(new Set([1]));
+  const [expandedPatternItems, setExpandedPatternItems] = useState<Set<string>>(new Set());
 
   const toggleStep = (step: number) => {
     setOpenSteps((prev) => {
@@ -103,7 +105,19 @@ function FpGrowthVisualization({ processData }: Props) {
     });
   };
 
+  const togglePatternItem = (itemName: string) => {
+    setExpandedPatternItems((prev) => {
+      const next = new Set(prev);
+      if (next.has(itemName)) { next.delete(itemName); } else { next.add(itemName); }
+      return next;
+    });
+  };
+
   const p = processData.parameters;
+  const itemset2Count = processData.step7_frequentItemsets.filter((is) => is.items.length === 2).length;
+  const itemset3Count = processData.step7_frequentItemsets.filter((is) => is.items.length === 3).length;
+  const hasPrunedRules = processData.step8_rules.some((r) => r.selectedForBundling === false);
+  const activeRuleCount = processData.step8_rules.filter((r) => r.selectedForBundling !== false).length;
 
   return (
     <div className="rounded-2xl border border-gray-200 bg-white shadow-sm overflow-hidden">
@@ -225,8 +239,10 @@ function FpGrowthVisualization({ processData }: Props) {
                   ))}
                 </tbody>
               </table>
-              {p.totalTransactions > 20 && (
-                <p className="text-[10px] text-gray-400 mt-2 px-3 italic">Menampilkan 20 dari {p.totalTransactions} transaksi.</p>
+              {processData.step3_orderedTransactions.length < p.totalTransactions && (
+                <p className="text-[10px] text-gray-400 mt-2 px-3 italic">
+                  Menampilkan {processData.step3_orderedTransactions.length} dari {p.totalTransactions} transaksi.
+                </p>
               )}
             </div>
           )}
@@ -269,61 +285,94 @@ function FpGrowthVisualization({ processData }: Props) {
           <StepHeader step={6} title="Mining — Conditional Pattern Base" icon={Layers} isOpen={openSteps.has(6)} onToggle={() => toggleStep(6)} badge={`${processData.step6_conditionalPatterns.length} item diproses`} />
           {openSteps.has(6) && (
             <div className="mt-3 space-y-3 px-2">
-              <p className="text-[11px] text-gray-500 italic">Untuk setiap item (dari frekuensi terendah), telusuri semua path ke root → kumpulkan conditional pattern base → cari frequent itemsets.</p>
-              {processData.step6_conditionalPatterns.map((cp) => (
-                <div key={cp.item} className="rounded-xl border border-gray-100 p-3">
-                  <div className="flex items-center gap-2 mb-2">
-                    <span className="text-xs font-bold bg-gray-900 text-white px-2 py-0.5 rounded">{cp.item}</span>
-                    <span className="text-[10px] text-gray-500">Conditional Pattern Base:</span>
-                  </div>
-                  {cp.patterns.length > 0 ? (
-                    <div className="space-y-1 mb-2">
-                      {cp.patterns.map((pat, idx) => (
-                        <div key={idx} className="flex items-center gap-2 text-[11px]">
-                          <span className="text-gray-400">Path:</span>
-                          <div className="flex gap-1">
-                            {pat.path.map((pathItem) => (
-                              <span key={pathItem} className="bg-blue-50 text-blue-700 px-1.5 py-0.5 rounded font-medium">{pathItem}</span>
-                            ))}
+              <p className="text-[11px] text-gray-500 italic">
+                Untuk setiap item (dari frekuensi terendah ke tertinggi), telusuri seluruh prefix path menuju root sebagai Conditional Pattern Base, hitung frekuensi item kondisional (≥ {p.minSupportCount} transaksi), lalu ekstrak frequent 2-itemset dan 3-itemset.
+              </p>
+              {processData.step6_conditionalPatterns.map((cp) => {
+                const PATTERN_PREVIEW_LIMIT = 5;
+                const isExpanded = expandedPatternItems.has(cp.item);
+                const visiblePatterns = isExpanded ? cp.patterns : cp.patterns.slice(0, PATTERN_PREVIEW_LIMIT);
+                const hiddenCount = cp.patterns.length - visiblePatterns.length;
+
+                return (
+                  <div key={cp.item} className="rounded-xl border border-gray-100 p-3">
+                    <div className="flex flex-wrap items-center gap-2 mb-2">
+                      <span className="text-xs font-bold bg-gray-900 text-white px-2 py-0.5 rounded">{cp.item}</span>
+                      <span className="text-[10px] text-gray-500">Conditional Pattern Base ({cp.patterns.length} path):</span>
+                    </div>
+                    {cp.patterns.length > 0 ? (
+                      <div className="space-y-1.5 mb-2">
+                        {visiblePatterns.map((pat, idx) => (
+                          <div key={idx} className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                            <span className="text-gray-400">Path:</span>
+                            <div className="flex flex-wrap items-center gap-1">
+                              {pat.path.map((pathItem, pIdx) => (
+                                <React.Fragment key={pathItem}>
+                                  {pIdx > 0 && <span className="text-blue-300 font-bold">→</span>}
+                                  <span className="bg-blue-50 text-blue-700 px-1.5 py-0.5 rounded font-medium">{pathItem}</span>
+                                </React.Fragment>
+                              ))}
+                            </div>
+                            <span className="text-gray-500 font-mono">(count: {pat.count})</span>
                           </div>
-                          <span className="text-gray-500 font-mono">(count: {pat.count})</span>
-                        </div>
-                      ))}
-                    </div>
-                  ) : (
-                    <p className="text-[10px] text-gray-400 mb-2 italic">Tidak ada path (item ini hanya muncul sebagai root child)</p>
-                  )}
-                  {cp.frequentCondItems.length > 0 && (
-                    <div className="flex flex-wrap items-center gap-2 mt-1 pt-2 border-t border-gray-100">
-                      <ArrowRight className="h-3 w-3 text-emerald-500 shrink-0" />
-                      <span className="text-[10px] text-emerald-700 font-bold">Frequent 2-itemset:</span>
-                      {cp.frequentCondItems.map((fi) => (
-                        <span key={fi.item} className="text-[10px] bg-emerald-50 text-emerald-700 px-1.5 py-0.5 rounded font-semibold">
-                          {`{${fi.item}, ${cp.item}}`} (count: {fi.count})
-                        </span>
-                      ))}
-                    </div>
-                  )}
-                  {cp.frequent3Itemsets?.length > 0 && (
-                    <div className="flex flex-wrap items-center gap-2 mt-1 pt-2 border-t border-gray-100">
-                      <ArrowRight className="h-3 w-3 text-purple-500 shrink-0" />
-                      <span className="text-[10px] text-purple-700 font-bold">Frequent 3-itemset:</span>
-                      {cp.frequent3Itemsets.map((is3, idx) => (
-                        <span key={idx} className="text-[10px] bg-purple-50 text-purple-700 px-1.5 py-0.5 rounded font-semibold">
-                          {`{${is3.items.join(', ')}}`} (count: {is3.count})
-                        </span>
-                      ))}
-                    </div>
-                  )}
-                </div>
-              ))}
+                        ))}
+                        {cp.patterns.length > PATTERN_PREVIEW_LIMIT && (
+                          <button
+                            type="button"
+                            onClick={() => togglePatternItem(cp.item)}
+                            className="text-[10px] font-semibold text-amber-700 hover:text-amber-800 hover:underline mt-1"
+                          >
+                            {isExpanded
+                              ? 'Ringkas path (tampilkan 5 teratas)'
+                              : `Tampilkan semua ${cp.patterns.length} path (+${hiddenCount} lainnya)`}
+                          </button>
+                        )}
+                      </div>
+                    ) : (
+                      <p className="text-[10px] text-gray-400 mb-2 italic">Tidak ada path (item ini hanya muncul sebagai root child)</p>
+                    )}
+                    {cp.frequentCondItems.length > 0 && (
+                      <div className="flex flex-wrap items-center gap-2 mt-1 pt-2 border-t border-gray-100">
+                        <ArrowRight className="h-3 w-3 text-emerald-500 shrink-0" />
+                        <span className="text-[10px] text-emerald-700 font-bold">Frequent 2-itemset:</span>
+                        {cp.frequentCondItems.map((fi) => (
+                          <span key={fi.item} className="text-[10px] bg-emerald-50 text-emerald-700 px-1.5 py-0.5 rounded font-semibold">
+                            {`{${fi.item}, ${cp.item}}`} (count: {fi.count})
+                          </span>
+                        ))}
+                      </div>
+                    )}
+                    {cp.frequent3Itemsets?.length > 0 && (
+                      <div className="flex flex-wrap items-center gap-2 mt-1 pt-2 border-t border-gray-100">
+                        <ArrowRight className="h-3 w-3 text-purple-500 shrink-0" />
+                        <span className="text-[10px] text-purple-700 font-bold">Frequent 3-itemset:</span>
+                        {cp.frequent3Itemsets.map((is3, idx) => (
+                          <span key={idx} className="text-[10px] bg-purple-50 text-purple-700 px-1.5 py-0.5 rounded font-semibold">
+                            {`{${is3.items.join(', ')}}`} (count: {is3.count})
+                          </span>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
             </div>
           )}
         </div>
         <div>
-          <StepHeader step={7} title="Frequent Itemsets (Setelah Deduplikasi)" icon={Layers} isOpen={openSteps.has(7)} onToggle={() => toggleStep(7)} badge={`${processData.step7_frequentItemsets.length} itemset`} />
+          <StepHeader
+            step={7}
+            title="Frequent Itemsets (2-Itemset & 3-Itemset)"
+            icon={Layers}
+            isOpen={openSteps.has(7)}
+            onToggle={() => toggleStep(7)}
+            badge={`${itemset2Count} 2-item · ${itemset3Count} 3-item`}
+          />
           {openSteps.has(7) && (
             <div className="mt-3 overflow-x-auto">
+              <p className="text-[11px] text-gray-500 mb-2 px-3 italic">
+                Diurutkan berdasarkan ukuran itemset (2-itemset lalu 3-itemset) dan frekuensi tertinggi.
+              </p>
               <table className="w-full text-xs">
                 <thead>
                   <tr className="border-b border-gray-200">
@@ -354,9 +403,20 @@ function FpGrowthVisualization({ processData }: Props) {
           )}
         </div>
         <div>
-          <StepHeader step={8} title="Association Rules (Hasil Akhir)" icon={Zap} isOpen={openSteps.has(8)} onToggle={() => toggleStep(8)} badge={`${processData.step8_rules.length} rules`} />
+          <StepHeader
+            step={8}
+            title="Association Rules (Hasil Akhir)"
+            icon={Zap}
+            isOpen={openSteps.has(8)}
+            onToggle={() => toggleStep(8)}
+            badge={hasPrunedRules ? `${processData.step8_rules.length} rules (${activeRuleCount} aktif)` : `${processData.step8_rules.length} rules`}
+          />
           {openSteps.has(8) && (
             <div className="mt-3 overflow-x-auto">
+              <p className="text-[11px] text-gray-500 mb-2 px-3 italic">
+                Seluruh aturan yang memenuhi Confidence ≥ {(p.minConfidence * 100).toFixed(0)}% dan Lift &gt; 1,0 (korelasi positif), diurutkan dari Confidence tertinggi.
+                {hasPrunedRules && ` Sebanyak ${activeRuleCount} kombinasi unik teratas (maks 10, prioritas hingga 5 aturan 3-itemset) dipilih sebagai Rekomendasi Bundling Aktif.`}
+              </p>
               <table className="w-full text-xs">
                 <thead>
                   <tr className="border-b border-gray-200">
@@ -369,12 +429,15 @@ function FpGrowthVisualization({ processData }: Props) {
                 </thead>
                 <tbody>
                   {processData.step8_rules.map((rule, idx) => (
-                    <tr key={idx} className="border-b border-gray-50">
+                    <tr key={idx} className={`border-b border-gray-50 ${rule.selectedForBundling === false ? 'opacity-60' : ''}`}>
                       <td className="py-2 px-3">
                         <span className="font-bold text-gray-800">{rule.product_a}</span>
                         <span className="text-amber-500 mx-1">→</span>
                         <span className="font-bold text-gray-800">{rule.product_b}</span>
                         {rule.product_c && <span className="ml-1 text-[10px] bg-purple-50 text-purple-700 px-1.5 py-0.5 rounded font-bold">3-item</span>}
+                        {hasPrunedRules && rule.selectedForBundling && (
+                          <span className="ml-1 text-[10px] bg-emerald-50 text-emerald-700 px-1.5 py-0.5 rounded font-bold">Aktif</span>
+                        )}
                       </td>
                       <td className="py-2 px-3 text-center font-mono text-blue-600">{rule.supportPercent}</td>
                       <td className="py-2 px-3 text-center font-mono font-bold text-emerald-600">{rule.confidencePercent}</td>

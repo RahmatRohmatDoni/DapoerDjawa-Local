@@ -31,7 +31,14 @@ export interface FpGrowthProcessData {
     frequent3Itemsets: Array<{ items: string[]; count: number }>;
   }>;
   step7_frequentItemsets: Array<{ items: string[]; count: number; support: number }>;
-  step8_rules: Array<FpGrowthRule & { supportPercent: string; confidencePercent: string; liftRatio: string }>;
+  step8_rules: Array<
+    FpGrowthRule & {
+      supportPercent: string;
+      confidencePercent: string;
+      liftRatio: string;
+      selectedForBundling: boolean;
+    }
+  >;
 }
 
 export interface FpGrowthResult {
@@ -87,21 +94,34 @@ function serializeTree(node: FpTreeNode): object {
  * 8. Generate association rules with support, confidence, and lift
  *
  * @param transactions - Array of product name arrays (each inner array = one transaction)
- * @param minSupport - Minimum support threshold (0-1, e.g. 0.05 = 5%)
- * @param minConfidence - Minimum confidence threshold (0-1, e.g. 0.4 = 40%)
+ * @param minSupport - Minimum support threshold (0-1, e.g. 0.03 = 3%)
+ * @param minConfidence - Minimum confidence threshold (0-1, e.g. 0.5 = 50%)
  * @returns Generated rules and visualization process data, or null when no frequent items exist
  */
+const ITEMSET_KEY_SEP = '\u0000';
+const LIFT_EPSILON = 1e-12;
+
 export function runFpGrowth(
   transactions: string[][],
   minSupport: number,
   minConfidence: number,
 ): FpGrowthResult | null {
+  if (
+    !Number.isFinite(minSupport) || minSupport <= 0 || minSupport > 1 ||
+    !Number.isFinite(minConfidence) || minConfidence < 0 || minConfidence > 1
+  ) {
+    return null;
+  }
+
   const uniqueTransactions = transactions
-    .map((basket) => Array.from(new Set(basket)))
+    .map((basket) => Array.from(new Set(basket.map((i) => i.trim()).filter(Boolean))))
     .filter((basket) => basket.length > 0);
   const numTransactions = uniqueTransactions.length;
   if (numTransactions === 0) return null;
-  const minSupportCount = Math.ceil(minSupport * numTransactions);
+  const minSupportCount = Math.max(
+    1,
+    Math.ceil(Number((minSupport * numTransactions).toPrecision(12))),
+  );
 
   // --- Step 1: count item frequencies ---
   const itemFrequencies: Record<string, number> = {};
@@ -111,12 +131,12 @@ export function runFpGrowth(
 
   const processStep1_allItems = Object.entries(itemFrequencies)
     .map(([item, count]) => ({ item, count, support: count / numTransactions }))
-    .sort((a, b) => b.count - a.count);
+    .sort((a, b) => b.count - a.count || a.item.localeCompare(b.item));
 
   // --- Step 2: filter frequent items ---
   const frequentItems = Object.entries(itemFrequencies)
     .filter(([, count]) => count >= minSupportCount)
-    .sort((a, b) => b[1] - a[1]);
+    .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
 
   if (!frequentItems.length) return null;
 
@@ -233,29 +253,37 @@ export function runFpGrowth(
 
     processStep6_conditionalPatterns.push({
       item,
-      patterns: conditionalPatternBase,
-      frequentCondItems: freqCondItems.map(([condItem, count]) => ({ item: condItem, count })),
-      frequent3Itemsets: found3Itemsets,
+      patterns: [...conditionalPatternBase].sort((a, b) => b.count - a.count),
+      frequentCondItems: freqCondItems
+        .map(([condItem, count]) => ({ item: condItem, count }))
+        .sort((a, b) => b.count - a.count),
+      frequent3Itemsets: [...found3Itemsets].sort((a, b) => b.count - a.count),
     });
   }
 
-  // --- Step 7: deduplicate itemsets ---
-  const uniqueItemsets = new Map<string, number>();
+  // --- Step 7: collect & sort frequent 2- and 3-itemsets ---
+  const uniqueItemsets = new Map<string, { items: string[]; count: number }>();
   frequentItemsets.forEach(({ items, count }) => {
-    const key = items.join('|');
-    if (count > (uniqueItemsets.get(key) || 0)) uniqueItemsets.set(key, count);
+    const key = items.join(ITEMSET_KEY_SEP);
+    const existing = uniqueItemsets.get(key);
+    if (!existing || count > existing.count) uniqueItemsets.set(key, { items, count });
   });
 
-  const processStep7_frequentItemsets = Array.from(uniqueItemsets.entries()).map(([key, count]) => {
-    const items = key.split('|');
-    return { items, count, support: count / numTransactions };
-  });
+  const processStep7_frequentItemsets = Array.from(uniqueItemsets.values())
+    .map(({ items, count }) => ({ items, count, support: count / numTransactions }))
+    .sort((a, b) =>
+      a.items.length - b.items.length ||
+      b.count - a.count ||
+      a.items.join(ITEMSET_KEY_SEP).localeCompare(b.items.join(ITEMSET_KEY_SEP)),
+    );
 
   // --- Step 8: generate rules ---
-  const rules: FpGrowthRule[] = [];
+  interface InternalRule extends FpGrowthRule {
+    bundleItems: string[];
+  }
+  const internalRules: InternalRule[] = [];
 
-  for (const [setKey, setCount] of uniqueItemsets.entries()) {
-    const items = setKey.split('|');
+  for (const { items, count: setCount } of uniqueItemsets.values()) {
     const support = setCount / numTransactions;
 
     if (items.length === 2) {
@@ -265,13 +293,29 @@ export function runFpGrowth(
       const supportB = itemFrequencies[itemB] / numTransactions;
       const confAB = setCount / itemFrequencies[itemA];
       const liftAB = confAB / supportB;
-      if (confAB >= minConfidence && liftAB > 1.0) {
-        rules.push({ product_a: itemA, product_b: itemB, product_c: null, support, confidence: confAB, lift: liftAB });
+      if (confAB >= minConfidence && liftAB > 1.0 + LIFT_EPSILON) {
+        internalRules.push({
+          product_a: itemA,
+          product_b: itemB,
+          product_c: null,
+          support,
+          confidence: confAB,
+          lift: liftAB,
+          bundleItems: [itemA, itemB],
+        });
       }
       const confBA = setCount / itemFrequencies[itemB];
       const liftBA = confBA / supportA;
-      if (confBA >= minConfidence && liftBA > 1.0) {
-        rules.push({ product_a: itemB, product_b: itemA, product_c: null, support, confidence: confBA, lift: liftBA });
+      if (confBA >= minConfidence && liftBA > 1.0 + LIFT_EPSILON) {
+        internalRules.push({
+          product_a: itemB,
+          product_b: itemA,
+          product_c: null,
+          support,
+          confidence: confBA,
+          lift: liftBA,
+          bundleItems: [itemB, itemA],
+        });
       }
     } else if (items.length === 3) {
       // 3-itemset rules: {A,B} → C, {A,C} → B, {B,C} → A
@@ -282,48 +326,70 @@ export function runFpGrowth(
         { ante: [b, c], cons: a },
       ];
       for (const { ante, cons } of pairKeys) {
-        const anteKey = [...ante].sort().join('|');
-        const anteCount = uniqueItemsets.get(anteKey);
-        if (!anteCount) continue;
-        const conf = setCount / anteCount;
+        const anteKey = [...ante].sort().join(ITEMSET_KEY_SEP);
+        const anteEntry = uniqueItemsets.get(anteKey);
+        if (!anteEntry) continue;
+        const conf = setCount / anteEntry.count;
         const supportCons = itemFrequencies[cons] / numTransactions;
         const lift = conf / supportCons;
-        if (conf >= minConfidence && lift > 1.0) {
-          rules.push({
+        if (conf >= minConfidence && lift > 1.0 + LIFT_EPSILON) {
+          internalRules.push({
             product_a: ante.join(', '),
             product_b: cons,
             product_c: ante[1] || null,
             support,
             confidence: conf,
             lift,
+            bundleItems: [...ante, cons],
           });
         }
       }
     }
   }
 
-  const processStep8_rules = rules.map((r) => ({
-    ...r,
-    supportPercent: (r.support * 100).toFixed(2) + '%',
-    confidencePercent: (r.confidence * 100).toFixed(2) + '%',
-    liftRatio: r.lift.toFixed(4),
-  }));
+  // Sort all qualifying rules by confidence DESC, lift DESC, support DESC
+  internalRules.sort(
+    (a, b) =>
+      b.confidence - a.confidence ||
+      b.lift - a.lift ||
+      b.support - a.support ||
+      a.product_a.localeCompare(b.product_a) ||
+      a.product_b.localeCompare(b.product_b),
+  );
 
-  // Deduplicate: keep highest confidence per product combination
-  rules.sort((a, b) => b.confidence - a.confidence);
+  // Deduplicate: keep highest confidence per unordered product combination
   const seenBundles = new Set<string>();
-  const uniqueRules = rules.filter((r) => {
-    const allProducts = [...r.product_a.split(', '), r.product_b];
-    const key = allProducts.map((p) => p.trim().toLowerCase()).sort().join('|');
+  const uniqueInternalRules = internalRules.filter((r) => {
+    const key = r.bundleItems.map((p) => p.trim().toLowerCase()).sort().join(ITEMSET_KEY_SEP);
     if (seenBundles.has(key)) return false;
     seenBundles.add(key);
     return true;
   });
 
   // Top 5 three-itemset + fill rest from two-itemset, max 10 total
-  const unique3 = uniqueRules.filter((r) => r.product_c).slice(0, 5);
-  const unique2 = uniqueRules.filter((r) => !r.product_c).slice(0, 10 - unique3.length);
-  const finalRules = [...unique3, ...unique2];
+  const unique3 = uniqueInternalRules.filter((r) => r.product_c).slice(0, 5);
+  const unique2 = uniqueInternalRules.filter((r) => !r.product_c).slice(0, 10 - unique3.length);
+  const selectedInternal = [...unique3, ...unique2];
+  const selectedRuleSet = new Set(selectedInternal);
+
+  const toPublicRule = (r: InternalRule): FpGrowthRule => ({
+    product_a: r.product_a,
+    product_b: r.product_b,
+    product_c: r.product_c,
+    support: r.support,
+    confidence: r.confidence,
+    lift: r.lift,
+  });
+
+  const finalRules: FpGrowthRule[] = selectedInternal.map(toPublicRule);
+
+  const processStep8_rules = internalRules.map((r) => ({
+    ...toPublicRule(r),
+    supportPercent: (r.support * 100).toFixed(2) + '%',
+    confidencePercent: (r.confidence * 100).toFixed(2) + '%',
+    liftRatio: r.lift.toFixed(4),
+    selectedForBundling: selectedRuleSet.has(r),
+  }));
 
   return {
     rules: finalRules,

@@ -125,8 +125,8 @@ export class AnalyticsService {
       }
 
       // Ensure exact case-insensitive product name match for 2-itemsets
-      const rules2 = (rules2Raw || []).filter((r) =>
-        !r.product_a || r.product_a.trim().toLowerCase() === lowerName,
+      const rules2 = (rules2Raw || []).filter(
+        (r) => Boolean(r.product_a) && r.product_a.trim().toLowerCase() === lowerName,
       );
 
       // Filter 3-itemset: ensure exact product name match (not substring)
@@ -172,7 +172,8 @@ export class AnalyticsService {
 
       const recommendations = uniqueRules
         .map((rule) => {
-          const produk = produkData.find((p) => p.nama_produk === rule.product_b);
+          const targetLower = rule.product_b.trim().toLowerCase();
+          const produk = produkData.find((p) => p.nama_produk.trim().toLowerCase() === targetLower);
           if (!produk) return null;
           // Pick cheapest variant with stock > 0
           const varian = varianData?.find((v) => v.produk_id === produk.id && v.stok > 0)
@@ -266,7 +267,8 @@ export class AnalyticsService {
 
       const recommendations = uniqueRules
         .map((rule) => {
-          const produk = produkData.find((p) => p.nama_produk === rule.product_b);
+          const targetLower = rule.product_b.trim().toLowerCase();
+          const produk = produkData.find((p) => p.nama_produk.trim().toLowerCase() === targetLower);
           if (!produk) return null;
           const varian = varianData?.find((v) => v.produk_id === produk.id && v.stok > 0)
             || varianData?.find((v) => v.produk_id === produk.id);
@@ -558,7 +560,9 @@ export class AnalyticsService {
         for (const order of batch) {
           const items = order.order_items as unknown as Array<{ product_name: string }>;
           if (!Array.isArray(items) || !items.length) continue;
-          const uniqueItems = Array.from(new Set(items.map((item) => item.product_name).filter(Boolean)));
+          const uniqueItems = Array.from(
+            new Set(items.map((item) => item.product_name?.trim()).filter(Boolean) as string[]),
+          );
           if (uniqueItems.length > 0) {
             allBaskets.push(uniqueItems);
             if (allBaskets.length > MAX_FP_GROWTH_TRANSACTIONS) {

@@ -101,8 +101,8 @@ describe('AnalyticsService', () => {
 
     it('returns recommendations for valid product with rules', async () => {
       const rules2 = [
-        { product_b: 'Kastengel Keju', product_c: null, support: 0.3, confidence: 0.8, lift: 1.5 },
-        { product_b: 'Lidah Kucing', product_c: null, support: 0.2, confidence: 0.6, lift: 1.2 },
+        { product_a: 'Nastar Classic', product_b: 'Kastengel Keju', product_c: null, support: 0.3, confidence: 0.8, lift: 1.5 },
+        { product_a: 'Nastar Classic', product_b: 'Lidah Kucing', product_c: null, support: 0.2, confidence: 0.6, lift: 1.2 },
       ];
 
       const p = service.getRecommendations('Nastar Classic');
@@ -143,7 +143,7 @@ describe('AnalyticsService', () => {
 
     it('serves cached result on second call', async () => {
       // First call — returns recommendations
-      const rules2 = [{ product_b: 'Kastengel Keju', product_c: null, support: 0.3, confidence: 0.8, lift: 1.5 }];
+      const rules2 = [{ product_a: 'Putri Salju', product_b: 'Kastengel Keju', product_c: null, support: 0.3, confidence: 0.8, lift: 1.5 }];
       const p1 = service.getRecommendations('Putri Salju');
       await tick();
       chains[0]._resolve({ data: rules2, error: null });

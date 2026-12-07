@@ -248,6 +248,44 @@ describe('FP-Growth Engine', () => {
         expect(itemset.items).toEqual(sorted);
       }
     });
+
+    it('step6 patterns and conditional items are sorted by count descending', () => {
+      const result = runFpGrowth(transactions, 0.15, 0.3)!;
+      for (const cp of result.processData.step6_conditionalPatterns) {
+        for (let i = 1; i < cp.patterns.length; i++) {
+          expect(cp.patterns[i - 1].count).toBeGreaterThanOrEqual(cp.patterns[i].count);
+        }
+        for (let i = 1; i < cp.frequentCondItems.length; i++) {
+          expect(cp.frequentCondItems[i - 1].count).toBeGreaterThanOrEqual(cp.frequentCondItems[i].count);
+        }
+        for (let i = 1; i < cp.frequent3Itemsets.length; i++) {
+          expect(cp.frequent3Itemsets[i - 1].count).toBeGreaterThanOrEqual(cp.frequent3Itemsets[i].count);
+        }
+      }
+    });
+
+    it('step7 itemsets are ordered by size ASC then count DESC', () => {
+      const result = runFpGrowth(transactions, 0.15, 0.3)!;
+      const list = result.processData.step7_frequentItemsets;
+      for (let i = 1; i < list.length; i++) {
+        const prev = list[i - 1];
+        const curr = list[i];
+        expect(prev.items.length).toBeLessThanOrEqual(curr.items.length);
+        if (prev.items.length === curr.items.length) {
+          expect(prev.count).toBeGreaterThanOrEqual(curr.count);
+        }
+      }
+    });
+
+    it('step8 rules are sorted by confidence DESC and selectedForBundling matches persisted rules', () => {
+      const result = runFpGrowth(transactions, 0.15, 0.3)!;
+      const step8 = result.processData.step8_rules;
+      for (let i = 1; i < step8.length; i++) {
+        expect(step8[i - 1].confidence).toBeGreaterThanOrEqual(step8[i].confidence);
+      }
+      const selectedCount = step8.filter((r) => r.selectedForBundling).length;
+      expect(selectedCount).toBe(result.rules.length);
+    });
   });
 
   describe('determinism', () => {
@@ -255,6 +293,67 @@ describe('FP-Growth Engine', () => {
       const r1 = runFpGrowth(transactions, 0.15, 0.3);
       const r2 = runFpGrowth(transactions, 0.15, 0.3);
       expect(r1!.rules).toEqual(r2!.rules);
+    });
+
+    it('breaks tied frequencies deterministically by item name', () => {
+      const t1 = [['Beta', 'Alpha'], ['Beta', 'Alpha'], ['Gamma']];
+      const t2 = [['Alpha', 'Beta'], ['Alpha', 'Beta'], ['Gamma']];
+      const r1 = runFpGrowth(t1, 0.5, 0.5)!;
+      const r2 = runFpGrowth(t2, 0.5, 0.5)!;
+      expect(r1.processData.step2_frequentItems).toEqual(r2.processData.step2_frequentItems);
+      expect(r1.processData.step4_fpTree).toEqual(r2.processData.step4_fpTree);
+    });
+  });
+
+  describe('production-grade edge cases', () => {
+    it('avoids IEEE-754 ceil off-by-one for 0.07, 0.14, 0.28 on N=100', () => {
+      const baskets100: string[][] = Array.from({ length: 100 }, (_, i) =>
+        i < 14 ? ['A', 'B'] : ['C'],
+      );
+      const r07 = runFpGrowth(baskets100, 0.07, 0.5)!;
+      const r14 = runFpGrowth(baskets100, 0.14, 0.5)!;
+      const r28 = runFpGrowth(baskets100, 0.28, 0.5)!;
+      expect(r07.processData.parameters.minSupportCount).toBe(7);
+      expect(r14.processData.parameters.minSupportCount).toBe(14);
+      expect(r28.processData.parameters.minSupportCount).toBe(28);
+      // With exact minSupportCount=14, A and B (count 14) MUST pass
+      expect(r14.processData.step2_frequentItems.map((i) => i.item)).toContain('A');
+      expect(r14.rules.length).toBeGreaterThan(0);
+    });
+
+    it('handles product names containing pipe "|" or comma ", " safely without corruption', () => {
+      const tricky: string[][] = [
+        ['Kue | A', 'Kue B, Spesial'],
+        ['Kue | A', 'Kue B, Spesial'],
+        ['Kue | A', 'Kue B, Spesial'],
+        ['Kue C'],
+      ];
+      const res = runFpGrowth(tricky, 0.5, 0.5)!;
+      expect(res.processData.step7_frequentItemsets).toHaveLength(1);
+      expect(res.processData.step7_frequentItemsets[0].items).toEqual(['Kue B, Spesial', 'Kue | A']);
+      // Deduplication keeps 1 direction for the single bundle despite comma in product name
+      expect(res.rules).toHaveLength(1);
+      expect(res.processData.step8_rules).toHaveLength(2);
+    });
+
+    it('rejects truly independent items (lift === 1.0) without floating-point false positives', () => {
+      const indep: string[][] = [
+        ...Array.from({ length: 21 }, () => ['A', 'B']),
+        ...Array.from({ length: 9 }, () => ['A']),
+        ...Array.from({ length: 49 }, () => ['B']),
+        ...Array.from({ length: 21 }, () => ['C']),
+      ];
+      const res = runFpGrowth(indep, 0.1, 0.5)!;
+      expect(res.processData.step8_rules).toEqual([]);
+      expect(res.rules).toEqual([]);
+    });
+
+    it('returns null on invalid or out-of-range thresholds', () => {
+      expect(runFpGrowth(transactions, NaN, 0.5)).toBeNull();
+      expect(runFpGrowth(transactions, 0, 0.5)).toBeNull();
+      expect(runFpGrowth(transactions, 1.5, 0.5)).toBeNull();
+      expect(runFpGrowth(transactions, 0.1, -0.1)).toBeNull();
+      expect(runFpGrowth(transactions, 0.1, 1.2)).toBeNull();
     });
   });
 });
