@@ -82,7 +82,8 @@ export default function ProductInfo({
                 src={galleryImages[activeIndex] || '/placeholder.png'}
                 alt={product.nama_produk}
                 fill
-                priority
+                loading="eager"
+                fetchPriority="high"
                 sizes="(max-width: 1024px) 100vw, 50vw"
                 className="object-cover pointer-events-none transition-transform duration-700 ease-out group-hover:scale-105"
               />

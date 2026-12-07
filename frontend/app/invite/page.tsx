@@ -1,7 +1,7 @@
 'use client';
 
 import type { Session } from '@supabase/supabase-js';
-import { FormEvent, useEffect, useState } from 'react';
+import { FormEvent, useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { Eye, EyeOff } from 'lucide-react';
 import { supabase } from '@/lib/supabase';
@@ -19,9 +19,12 @@ export default function InvitePage() {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
+  const startedRef = useRef(false);
+  const mountedRef = useRef(true);
+  const redirectTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
-    let cancelled = false;
+    mountedRef.current = true;
     const verifySession = async () => {
       try {
         setAccessState('checking');
@@ -53,7 +56,7 @@ export default function InvitePage() {
         }
         let session: Session | null = null;
         for (let attempt = 1; attempt <= 10; attempt++) {
-          if (cancelled) return;
+          if (!mountedRef.current) return;
           const { data } = await supabase.auth.getSession();
           if (data.session) {
             session = data.session;
@@ -90,19 +93,28 @@ export default function InvitePage() {
         if (profile.email?.toLowerCase() !== authUser.email.toLowerCase()) {
           throw new Error('Email invitation tidak sesuai dengan profile akun.');
         }
-        if (!cancelled) {
+        if (mountedRef.current) {
           setEmail(authUser.email);
           setAccessState('allowed');
         }
       } catch (err: unknown) {
-        if (!cancelled) {
+        if (mountedRef.current) {
           setAccessState('invalid');
           setError(err instanceof Error ? err.message : 'Terjadi kesalahan saat memverifikasi invitation.');
         }
       }
     };
-    void verifySession();
-    return () => { cancelled = true; };
+    if (!startedRef.current) {
+      startedRef.current = true;
+      void verifySession();
+    }
+    return () => {
+      mountedRef.current = false;
+      if (redirectTimerRef.current) {
+        clearTimeout(redirectTimerRef.current);
+        redirectTimerRef.current = null;
+      }
+    };
   }, []);
 
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
@@ -129,7 +141,7 @@ export default function InvitePage() {
       const { error: updateError } = await supabase.auth.updateUser({ password });
       if (updateError) throw new Error(updateError.message || 'Gagal mengatur password.');
       setSuccess('Password berhasil dibuat. Mengarahkan ke dashboard...');
-      setTimeout(() => router.replace('/dashboard'), 1200);
+      redirectTimerRef.current = setTimeout(() => router.replace('/dashboard'), 1200);
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : 'Terjadi kesalahan saat membuat password.');
     } finally {

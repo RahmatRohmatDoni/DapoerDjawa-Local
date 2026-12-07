@@ -21,6 +21,9 @@ function VerifyContent() {
   const [isVerifying, setIsVerifying] = useState(false);
   const [resendTimer, setResendTimer] = useState(0);
   const otpRef = useRef<OtpInputRef>(null);
+  const startedRef = useRef(false);
+  const mountedRef = useRef(true);
+  const redirectTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
     if (resendTimer <= 0) return;
@@ -33,8 +36,10 @@ function VerifyContent() {
   }, [status]);
 
   useEffect(() => {
+    mountedRef.current = true;
     const init = async () => {
       const { data: { user } } = await supabase.auth.getUser();
+      if (!mountedRef.current) return;
       if (!user?.email) {
         router.replace('/login');
         return;
@@ -56,7 +61,7 @@ function VerifyContent() {
           ).catch(() => {});
         }
         await supabase.auth.signOut();
-        router.replace('/register');
+        if (mountedRef.current) router.replace('/register');
         return;
       }
 
@@ -67,6 +72,7 @@ function VerifyContent() {
         .eq('id_user', user.id)
         .maybeSingle();
 
+      if (!mountedRef.current) return;
       if (profile) {
         // User sudah ada di tabel users = sudah pernah verifikasi, langsung masuk
         router.replace('/');
@@ -82,6 +88,7 @@ function VerifyContent() {
         options: { shouldCreateUser: false },
       });
 
+      if (!mountedRef.current) return;
       if (error) {
         toast.add({ type: 'error', title: 'Gagal Kirim OTP', description: error.message });
         // Tetap tampilkan form OTP agar bisa resend
@@ -91,7 +98,18 @@ function VerifyContent() {
       setStatus('otp');
     };
 
-    init();
+    if (!startedRef.current) {
+      startedRef.current = true;
+      void init();
+    }
+
+    return () => {
+      mountedRef.current = false;
+      if (redirectTimerRef.current) {
+        clearTimeout(redirectTimerRef.current);
+        redirectTimerRef.current = null;
+      }
+    };
   }, [router]);
 
   const handleVerify = async () => {
@@ -142,7 +160,7 @@ function VerifyContent() {
 
     toast.add({ type: 'success', title: 'Verifikasi Berhasil!', description: 'Selamat datang di DapoerDjawa!' });
     setStatus('done');
-    setTimeout(() => router.push('/'), 1000);
+    redirectTimerRef.current = setTimeout(() => router.push('/'), 1000);
   };
 
   const handleResend = async () => {

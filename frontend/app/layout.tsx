@@ -14,7 +14,7 @@ import { STORE_DESCRIPTION, STORE_DOMAIN, STORE_NAME } from '@/lib/store-default
 import { JsonLd, buildRootGraph } from '@/components/seo/StructuredData';
 import { cn } from '@/lib/utils';
 
-const inter = Inter({ subsets: ['latin'], variable: '--font-sans' });
+const inter = Inter({ subsets: ['latin'], variable: '--font-inter', display: 'swap' });
 
 export const metadata: Metadata = {
   metadataBase: new URL(

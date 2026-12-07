@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { Eye, EyeOff, Loader2 } from 'lucide-react';
 
@@ -18,9 +18,12 @@ export default function UpdatePasswordForm() {
   const [isAuthorized, setIsAuthorized] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
+  const startedRef = useRef(false);
+  const mountedRef = useRef(true);
+  const redirectTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
-    let cancelled = false;
+    mountedRef.current = true;
 
     const verifyAccess = async () => {
       try {
@@ -36,7 +39,7 @@ export default function UpdatePasswordForm() {
 
         if (errorParam) {
           toast.add({ type: 'error', title: 'Akses Ditolak', description: errorDesc || 'Link tidak valid.' });
-          if (!cancelled) router.replace('/login');
+          if (mountedRef.current) router.replace('/login');
           return;
         }
 
@@ -67,13 +70,13 @@ export default function UpdatePasswordForm() {
 
         if (!session) {
           toast.add({ type: 'error', title: 'Akses Ditolak', description: 'Link tidak valid atau kadaluarsa. Silakan minta link reset password baru.' });
-          if (!cancelled) router.replace('/forgot-password');
+          if (mountedRef.current) router.replace('/forgot-password');
           return;
         }
 
-        if (!cancelled) setIsAuthorized(true);
+        if (mountedRef.current) setIsAuthorized(true);
       } catch (err: unknown) {
-        if (!cancelled) {
+        if (mountedRef.current) {
           const msg = err instanceof Error ? err.message : 'Link reset password ini sudah tidak berlaku. Silakan minta link baru.';
           toast.add({ type: 'error', title: 'Gagal Verifikasi', description: msg });
           router.replace('/forgot-password');
@@ -81,8 +84,17 @@ export default function UpdatePasswordForm() {
       }
     };
 
-    verifyAccess();
-    return () => { cancelled = true; };
+    if (!startedRef.current) {
+      startedRef.current = true;
+      void verifyAccess();
+    }
+    return () => {
+      mountedRef.current = false;
+      if (redirectTimerRef.current) {
+        clearTimeout(redirectTimerRef.current);
+        redirectTimerRef.current = null;
+      }
+    };
   }, [router]);
 
   const handleUpdatePassword = async (e: React.FormEvent<HTMLFormElement>) => {
@@ -112,7 +124,7 @@ export default function UpdatePasswordForm() {
     toast.add({ type: 'success', title: 'Berhasil!', description: 'Kata sandi Anda telah diperbarui. Silakan login kembali.' });
     setPassword('');
     setConfirmPassword('');
-    setTimeout(() => router.replace('/login'), 1000);
+    redirectTimerRef.current = setTimeout(() => router.replace('/login'), 1000);
   };
 
   if (!isAuthorized) {

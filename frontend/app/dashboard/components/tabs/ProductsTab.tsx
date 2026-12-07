@@ -651,7 +651,7 @@ export default function ProductsTab() {
                   <div onClick={() => fileInputRef.current?.click()} className="flex cursor-pointer flex-col items-center justify-center rounded-xl border-2 border-dashed border-gray-300 p-6 text-center transition-colors hover:border-amber-500 hover:bg-amber-50">
                     {imagePreview ? (
                       <div className="relative h-28 w-full">
-                        <Image src={imagePreview} alt="Preview Utama" fill unoptimized className="rounded-md object-contain" />
+                        <Image src={imagePreview} alt="Preview Utama" fill sizes="96px" unoptimized className="rounded-md object-contain" />
                       </div>
                     ) : (
                       <>
@@ -680,7 +680,7 @@ export default function ProductsTab() {
                   <div onClick={() => fileInputRef2.current?.click()} className="flex cursor-pointer flex-col items-center justify-center rounded-xl border-2 border-dashed border-gray-300 p-6 text-center transition-colors hover:border-amber-500 hover:bg-amber-50">
                     {imagePreview2 ? (
                       <div className="relative h-28 w-full">
-                        <Image src={imagePreview2} alt="Preview Detail" fill unoptimized className="rounded-md object-contain" />
+                        <Image src={imagePreview2} alt="Preview Detail" fill sizes="96px" unoptimized className="rounded-md object-contain" />
                       </div>
                     ) : (
                       <>
@@ -709,7 +709,7 @@ export default function ProductsTab() {
                   <div onClick={() => fileInputRef3.current?.click()} className="flex cursor-pointer flex-col items-center justify-center rounded-xl border-2 border-dashed border-gray-300 p-6 text-center transition-colors hover:border-amber-500 hover:bg-amber-50">
                     {imagePreview3 ? (
                       <div className="relative h-28 w-full">
-                        <Image src={imagePreview3} alt="Preview Makro" fill unoptimized className="rounded-md object-contain" />
+                        <Image src={imagePreview3} alt="Preview Makro" fill sizes="96px" unoptimized className="rounded-md object-contain" />
                       </div>
                     ) : (
                       <>

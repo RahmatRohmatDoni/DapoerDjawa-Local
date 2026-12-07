@@ -1,7 +1,7 @@
 'use client';
 
-import { Suspense } from 'react';
-import { useEffect, useState } from 'react';
+import { Suspense, useEffect, useRef, useState } from 'react';
+import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { Loader2 } from 'lucide-react';
 
@@ -12,8 +12,12 @@ function ConfirmContent() {
   const searchParams = useSearchParams();
   const [status, setStatus] = useState<'verifying' | 'success' | 'error'>('verifying');
   const [errorMsg, setErrorMsg] = useState('');
+  const startedRef = useRef(false);
+  const mountedRef = useRef(true);
+  const redirectTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
+    mountedRef.current = true;
     const verify = async () => {
       const tokenHash = searchParams.get('token_hash');
       const type = searchParams.get('type');
@@ -23,34 +27,48 @@ function ConfirmContent() {
           token_hash: tokenHash,
           type: type as 'signup' | 'email',
         });
+        if (!mountedRef.current) return;
         if (error) {
           setErrorMsg(error.message);
           setStatus('error');
           return;
         }
         setStatus('success');
-        setTimeout(() => router.push('/login'), 2000);
+        redirectTimerRef.current = setTimeout(() => router.push('/login'), 2000);
         return;
       }
 
       const code = searchParams.get('code');
       if (code) {
         const { error } = await supabase.auth.exchangeCodeForSession(code);
+        if (!mountedRef.current) return;
         if (error) {
           setErrorMsg(error.message);
           setStatus('error');
           return;
         }
         setStatus('success');
-        setTimeout(() => router.push('/login'), 2000);
+        redirectTimerRef.current = setTimeout(() => router.push('/login'), 2000);
         return;
       }
 
+      if (!mountedRef.current) return;
       setErrorMsg('Link verifikasi tidak valid atau sudah kadaluarsa.');
       setStatus('error');
     };
 
-    verify();
+    if (!startedRef.current) {
+      startedRef.current = true;
+      void verify();
+    }
+
+    return () => {
+      mountedRef.current = false;
+      if (redirectTimerRef.current) {
+        clearTimeout(redirectTimerRef.current);
+        redirectTimerRef.current = null;
+      }
+    };
   }, [searchParams, router]);
 
   return (
@@ -82,9 +100,9 @@ function ConfirmContent() {
           </div>
           <h2 className="text-xl font-bold text-gray-900">Verifikasi Gagal</h2>
           <p className="mt-2 text-sm text-gray-600">{errorMsg}</p>
-          <a href="/register" className="mt-4 inline-block text-sm font-semibold text-black hover:underline">
+          <Link href="/register" className="mt-4 inline-block text-sm font-semibold text-black hover:underline">
             Daftar Ulang
-          </a>
+          </Link>
         </>
       )}
     </div>
