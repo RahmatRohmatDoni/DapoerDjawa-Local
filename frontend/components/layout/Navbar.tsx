@@ -95,7 +95,7 @@ export default function Navbar() {
 
         <div className="absolute left-1/2 top-1/2 z-30 flex -translate-x-1/2 -translate-y-1/2 items-center justify-center">
           <Link href="/" onClick={() => setIsMenuOpen(false)} className="flex items-center gap-2 transition-transform hover:scale-105 active:scale-95">
-            <Image src="/logo.png" alt="Logo DapoerDjawa" width={40} height={40} priority className={`w-auto drop-shadow-sm transition-[height] duration-300 ${scrolled ? 'h-7 md:h-9' : 'h-9 md:h-11'}`} />
+            <Image src="/logo.png" alt="Logo DapoerDjawa" width={40} height={40} loading="eager" className={`w-auto drop-shadow-sm transition-[height] duration-300 ${scrolled ? 'h-7 md:h-9' : 'h-9 md:h-11'}`} />
             <span className="hidden whitespace-nowrap text-xl font-extrabold tracking-tight text-gray-900 md:block md:text-2xl">DapoerDjawa</span>
           </Link>
         </div>
