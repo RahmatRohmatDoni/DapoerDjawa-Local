@@ -57,9 +57,8 @@ export class PaymentService {
   }
 
   private getServerKey(): string {
-    if (this.isMockMode()) {
-      return this.configService.get<string>('MIDTRANS_SERVER_KEY', 'local-mock-midtrans-server-key');
-    }
+    // Tidak ada fallback literal: key wajib berasal dari .env (mock maupun sandbox),
+    // supaya signature webhook tidak bisa dipalsukan dengan key yang dikenal publik.
     return this.configService.getOrThrow<string>('MIDTRANS_SERVER_KEY');
   }
 
@@ -75,27 +74,73 @@ export class PaymentService {
     return isProd ? 'https://api.midtrans.com/v2' : 'https://api.sandbox.midtrans.com/v2';
   }
 
-  async cancelMidtransTransaction(orderId: string): Promise<void> {
+  /**
+   * Batalkan transaksi Midtrans untuk order. Mengembalikan true bila tidak ada lagi
+   * transaksi yang bisa dibayar (mode mock, sudah dibatalkan, atau memang belum pernah dibuat).
+   * false berarti transaksi masih hidup / tidak dapat dipastikan dibatalkan.
+   */
+  async cancelMidtransTransaction(orderId: string): Promise<boolean> {
     if (this.isMockMode()) {
-      return;
+      return true;
     }
 
     const serverKey = this.configService.get<string>('MIDTRANS_SERVER_KEY');
-    if (!serverKey) return;
+    if (!serverKey) return true;
+
+    let targetMidtransOrderId = orderId;
+    try {
+      const order = await this.prisma.order.findUnique({
+        where: { id: orderId },
+        select: { midtrans_order_id: true },
+      });
+      if (order?.midtrans_order_id) {
+        targetMidtransOrderId = order.midtrans_order_id;
+      }
+    } catch {
+      // Fallback to base orderId if lookup fails
+    }
 
     try {
       const authHeader = `Basic ${Buffer.from(`${serverKey}:`).toString('base64')}`;
-      const res = await fetch(`${this.getCoreBaseUrl()}/${encodeURIComponent(orderId)}/cancel`, {
+      const res = await fetch(`${this.getCoreBaseUrl()}/${encodeURIComponent(targetMidtransOrderId)}/cancel`, {
         method: 'POST',
         headers: { Authorization: authHeader, Accept: 'application/json' },
         signal: AbortSignal.timeout(10000),
       });
-      if (!res.ok) {
-        const text = await res.text().catch(() => '');
-        this.logger.warn(`Midtrans cancel for ${orderId} returned ${res.status}: ${text.slice(0, 200)}`);
+      if (res.ok) return true;
+      const text = await res.text().catch(() => '');
+      this.logger.warn(
+        `Midtrans cancel for ${targetMidtransOrderId} returned ${res.status}: ${text.slice(0, 200)}`,
+      );
+      // 404 = transaksi belum pernah dibuat (user belum membuka Snap) -> aman.
+      if (res.status === 404) return true;
+
+      // 412 = transaksi tidak bisa dibatalkan (bisa karena sudah cancel/expire ATAU sudah settlement).
+      // Cek status aktual ke Midtrans agar tidak false-positive lockout saat memang sudah mati.
+      if (res.status === 412) {
+        const statusRes = await fetch(
+          `${this.getCoreBaseUrl()}/${encodeURIComponent(targetMidtransOrderId)}/status`,
+          {
+            method: 'GET',
+            headers: { Authorization: authHeader, Accept: 'application/json' },
+            signal: AbortSignal.timeout(10000),
+          },
+        );
+        if (statusRes.ok) {
+          const statusJson = (await statusRes.json().catch(() => ({}))) as {
+            transaction_status?: string;
+          };
+          const txStatus = (statusJson.transaction_status || '').trim().toLowerCase();
+          if (['cancel', 'expire', 'deny'].includes(txStatus)) {
+            return true;
+          }
+        }
       }
+
+      return false;
     } catch (err) {
-      this.logger.warn(`Midtrans cancel failed for ${orderId}: ${String(err)}`);
+      this.logger.warn(`Midtrans cancel failed for ${targetMidtransOrderId}: ${String(err)}`);
+      return false;
     }
   }
 
@@ -166,11 +211,13 @@ export class PaymentService {
     };
 
     try {
-      let attempt = await requestSnap(order.id);
+      let activeMidtransOrderId = order.id;
+      let attempt = await requestSnap(activeMidtransOrderId);
       if (!attempt.ok) {
         const errText = (attempt.data.error_messages || []).join(' ').toLowerCase();
         if (errText.includes('already been used') || errText.includes('sudah digunakan')) {
-          attempt = await requestSnap(`${order.id}-${Date.now().toString(36)}`);
+          activeMidtransOrderId = `${order.id}-${Date.now().toString(36)}`;
+          attempt = await requestSnap(activeMidtransOrderId);
         }
       }
 
@@ -178,6 +225,15 @@ export class PaymentService {
         throw new BadGatewayException(
           attempt.data.error_messages?.join(', ') || 'Gagal membuat token Midtrans',
         );
+      }
+
+      try {
+        await this.prisma.order.updateMany({
+          where: { id: order.id, status: 'pending' },
+          data: { midtrans_order_id: activeMidtransOrderId },
+        });
+      } catch (persistErr) {
+        this.logger.warn(`Failed persisting midtrans_order_id for ${order.id}: ${String(persistErr)}`);
       }
 
       return { token: attempt.data.token, provider: 'midtrans' };
@@ -343,25 +399,31 @@ export class PaymentService {
       throw new BadRequestException('Pesanan berstatus draft belum difinalisasi dan tidak dapat memproses pembayaran.');
     }
 
-    if ((PAYMENT_TERMINAL_STATUSES as readonly string[]).includes(currentStatus)) {
+    const isRefundNotice = ['refund', 'partial_refund', 'chargeback', 'partial_chargeback'].includes(
+      normalizedTxStatus,
+    );
+
+    // Order terminal (mis. delivered) tetap harus memproses notifikasi refund/chargeback:
+    // keduanya normalnya memang datang setelah paket diterima.
+    if ((PAYMENT_TERMINAL_STATUSES as readonly string[]).includes(currentStatus) && !isRefundNotice) {
       return { success: true, message: `Order sudah pada status terminal (${currentStatus})`, status: currentStatus };
     }
 
-    if (normalizedTxStatus === 'partial_refund') {
-      if (!['paid', 'shipped', 'cancel_requested'].includes(currentStatus)) {
+    if (normalizedTxStatus === 'partial_refund' || normalizedTxStatus === 'partial_chargeback') {
+      if (!['paid', 'shipped', 'cancel_requested', 'delivered'].includes(currentStatus)) {
         return {
           success: true,
-          message: `Abaikan partial_refund untuk pesanan berstatus ${currentStatus}`,
+          message: `Abaikan ${normalizedTxStatus} untuk pesanan berstatus ${currentStatus}`,
           status: currentStatus,
           order_id: orderId,
         };
       }
       this.logger.warn(
-        `Partial refund diterima untuk order ${orderId} (status tetap '${currentStatus}', stok/promo tidak dikembalikan otomatis).`,
+        `Notifikasi ${normalizedTxStatus} diterima untuk order ${orderId} (status tetap '${currentStatus}', stok/promo tidak dikembalikan otomatis).`,
       );
       return {
         success: true,
-        message: 'Notifikasi partial_refund diterima; status dan stok tidak diubah otomatis.',
+        message: `Notifikasi ${normalizedTxStatus} diterima; status dan stok tidak diubah otomatis.`,
         status: currentStatus,
         order_id: orderId,
         payment_method: existingOrder.payment_method || null,
@@ -370,7 +432,26 @@ export class PaymentService {
 
     const newStatus = resolveOrderStatus(normalizedTxStatus, safeFraudStatus);
 
-    if (newStatus === 'refunded' && !['paid', 'shipped', 'cancel_requested'].includes(currentStatus)) {
+    // Abaikan notifikasi cancel/expire dari transaksi Midtrans lama yang sudah digantikan
+    // oleh transaksi baru (midtrans_order_id berbeda), agar tidak membatalkan transaksi aktif.
+    if (
+      existingOrder.midtrans_order_id &&
+      rawOrderId !== existingOrder.midtrans_order_id &&
+      newStatus === 'cancelled'
+    ) {
+      return {
+        success: true,
+        message: 'Webhook pembatalan/kedaluwarsa dari transaksi Midtrans lama diabaikan',
+        status: currentStatus,
+        order_id: orderId,
+      };
+    }
+
+    const canProcessRefund =
+      ['paid', 'shipped', 'cancel_requested', 'delivered'].includes(currentStatus) ||
+      (currentStatus === 'cancelled' && Boolean(existingOrder.payment_method));
+
+    if (newStatus === 'refunded' && !canProcessRefund) {
       return { success: true, message: `Abaikan transisi ${currentStatus} -> ${newStatus}`, status: currentStatus };
     }
 
@@ -386,6 +467,8 @@ export class PaymentService {
     if (newStatus !== 'refunded' || !formattedPaymentMethod) {
       if (safePaymentType === 'bank_transfer' && vaBank) {
         formattedPaymentMethod = `${vaBank.toUpperCase()} Virtual Account`;
+      } else if (safePaymentType === 'echannel') {
+        formattedPaymentMethod = 'Mandiri Bill Payment';
       } else if (safePaymentType) {
         formattedPaymentMethod = safePaymentType;
       }

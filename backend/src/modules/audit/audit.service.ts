@@ -1,4 +1,4 @@
-import { Injectable, InternalServerErrorException, Logger } from '@nestjs/common';
+import { BadRequestException, Injectable, InternalServerErrorException, Logger } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 
@@ -59,11 +59,12 @@ export class AuditService {
     const limit = Number.isFinite(rawLimit) && rawLimit >= 1 ? Math.min(Math.floor(rawLimit), 100) : 50;
     const skip = (page - 1) * limit;
 
-    const entityFilter = params.entity_type || params.entityType;
-    const where =
-      entityFilter && VALID_ENTITY_TYPES.has(entityFilter)
-        ? { entity_type: entityFilter }
-        : undefined;
+    const rawEntity = params.entity_type ?? params.entityType;
+    const entityFilter = typeof rawEntity === 'string' ? rawEntity.trim().toLowerCase() : '';
+    if (entityFilter && !VALID_ENTITY_TYPES.has(entityFilter)) {
+      throw new BadRequestException('entity_type tidak dikenal');
+    }
+    const where = entityFilter ? { entity_type: entityFilter } : undefined;
 
     try {
       const [data, total] = await this.prisma.$transaction([

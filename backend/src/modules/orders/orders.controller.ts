@@ -30,8 +30,14 @@ export class OrdersController {
   }
 
   @Get('validate-promo')
-  async validatePromo(@Query('code') code: string, @Query('subtotal') subtotal: string) {
-    const cleanCode = (code || '').trim();
+  async validatePromo(
+    @Query('code') code: unknown,
+    @Query('subtotal') subtotal: unknown,
+  ) {
+    if (typeof code !== 'string' || typeof subtotal !== 'string') {
+      throw new BadRequestException('Kode promo atau subtotal tidak valid');
+    }
+    const cleanCode = code.trim();
     const numericSubtotal = Number(subtotal);
     if (!cleanCode || cleanCode.length > 50) {
       throw new BadRequestException('Kode promo tidak valid');

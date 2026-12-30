@@ -17,7 +17,7 @@ export interface SeedShippingArea {
 
 export const SHIPPING_AREAS_SEED: SeedShippingArea[] = [
   // Balikpapan (semua 6 kecamatan — origin store: Balikpapan Selatan)
-  { id: 'IDNP15IDNC20IDND01', name: 'Balikpapan Selatan', city: 'Kota Balikpapan', province: 'Kalimantan Timur', postal_code: '76114', zone: 'balikpapan_local', label: 'Balikpapan Selatan, Kota Balikpapan, Kalimantan Timur 76114' },
+  { id: 'IDNP15IDNC19IDND1519IDZ76114', name: 'Balikpapan Selatan', city: 'Kota Balikpapan', province: 'Kalimantan Timur', postal_code: '76114', zone: 'balikpapan_local', label: 'Balikpapan Selatan, Kota Balikpapan, Kalimantan Timur 76114' },
   { id: 'IDNP15IDNC20IDND02', name: 'Balikpapan Kota', city: 'Kota Balikpapan', province: 'Kalimantan Timur', postal_code: '76111', zone: 'balikpapan_local', label: 'Balikpapan Kota, Kota Balikpapan, Kalimantan Timur 76111' },
   { id: 'IDNP15IDNC20IDND03', name: 'Balikpapan Tengah', city: 'Kota Balikpapan', province: 'Kalimantan Timur', postal_code: '76121', zone: 'balikpapan_local', label: 'Balikpapan Tengah, Kota Balikpapan, Kalimantan Timur 76121' },
   { id: 'IDNP15IDNC20IDND04', name: 'Balikpapan Utara', city: 'Kota Balikpapan', province: 'Kalimantan Timur', postal_code: '76125', zone: 'balikpapan_local', label: 'Balikpapan Utara, Kota Balikpapan, Kalimantan Timur 76125' },

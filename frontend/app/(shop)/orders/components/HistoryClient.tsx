@@ -6,7 +6,7 @@ import Link from 'next/link';
 import { ArrowLeft, Package } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 
-import { API_URL, apiFetch, attemptSessionRefresh, safeJson } from '@/lib/api';
+import { API_URL, apiFetch, attemptSessionRefreshDetailed, safeJson } from '@/lib/api';
 import { useAuth } from '@/lib/auth-context';
 import { Skeleton } from '@/components/ui/skeleton';
 import Breadcrumbs from '@/components/ui/Breadcrumbs';
@@ -14,12 +14,30 @@ import OrderDetailModal from './OrderDetailModal';
 import OrderList from './OrderList';
 
 export type OrderItem = { id: string; product_name: string; qty: number; price: number; product_image: string; ukuran: string; };
-export type Order = { id: string; invoice_number: string; status: string; grand_total: number; created_at: string; shipping_cost?: number; discount?: number; subtotal?: number; tracking_number?: string | null; shipping_courier?: string; order_items?: OrderItem[]; };
+export type Order = {
+  id: string;
+  invoice_number: string;
+  status: string;
+  grand_total: number;
+  created_at: string;
+  shipping_cost?: number;
+  discount?: number;
+  subtotal?: number;
+  tracking_number?: string | null;
+  shipping_courier?: string;
+  payment_method?: string | null;
+  customer_name?: string | null;
+  customer_phone?: string | null;
+  shipping_address?: string | null;
+  shipping_city?: string | null;
+  shipping_postal_code?: string | null;
+  order_items?: OrderItem[];
+};
 export type TrackingHistory = { note: string; status: string; updated_at: string; };
 
 const fetchOrderHistory = async (): Promise<Order[]> => {
   const res = await apiFetch('/orders', { method: 'GET' });
-  if (res.status === 401) return [];
+  if (res.status === 401) throw new Error('Sesi Anda telah berakhir. Silakan login kembali.');
   const result = await safeJson<{ data?: Order[]; error?: string; message?: string }>(res);
   if (!res.ok) throw new Error(result.error || result.message || 'Gagal memuat riwayat pesanan');
   return result.data || [];
@@ -109,9 +127,13 @@ export default function HistoryClient() {
         const attempt = retryCount;
         retryCount += 1;
 
-        void attemptSessionRefresh().then((refreshed) => {
+        void attemptSessionRefreshDetailed().then((refreshStatus) => {
           isRecovering = false;
-          if (disposed || !refreshed) return;
+          if (disposed) return;
+          if (refreshStatus === 'unauthorized') {
+            window.dispatchEvent(new Event('dd-auth-expired'));
+            return;
+          }
           const delay = Math.min(BASE_DELAY_MS * 2 ** attempt, 30000);
           reconnectTimer = window.setTimeout(() => {
             reconnectTimer = null;

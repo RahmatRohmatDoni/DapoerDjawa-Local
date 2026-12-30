@@ -22,15 +22,21 @@ export function useConfirm(): ConfirmFn {
 }
 
 export function ConfirmProvider({ children }: { children: React.ReactNode }) {
-  const [state, setState] = useState<(ConfirmOptions & { open: boolean }) | null>(null);
+  const [state, setState] = useState<(ConfirmOptions & { open: boolean; id: number }) | null>(null);
   const [visible, setVisible] = useState(false);
   const resolveRef = useRef<((value: boolean) => void) | null>(null);
+  const dialogIdRef = useRef(0);
   const cancelBtnRef = useRef<HTMLButtonElement>(null);
 
   const confirm = useCallback<ConfirmFn>((options) => {
+    // Jika dialog sebelumnya masih menunggu, batalkan dulu agar promise tidak menggantung
+    resolveRef.current?.(false);
+    resolveRef.current = null;
+    dialogIdRef.current += 1;
+    const nextId = dialogIdRef.current;
     return new Promise<boolean>((resolve) => {
       resolveRef.current = resolve;
-      setState({ ...options, open: true });
+      setState({ ...options, open: true, id: nextId });
     });
   }, []);
 
@@ -40,15 +46,16 @@ export function ConfirmProvider({ children }: { children: React.ReactNode }) {
     setVisible(false);
   };
 
-  // Trigger enter transition on next frame after mount
+  // Trigger enter transition on next frame after mount or re-open
   useEffect(() => {
     if (state?.open) {
-      requestAnimationFrame(() => {
+      const frame = requestAnimationFrame(() => {
         setVisible(true);
         cancelBtnRef.current?.focus();
       });
+      return () => cancelAnimationFrame(frame);
     }
-  }, [state?.open]);
+  }, [state?.open, state?.id]);
 
   // Close on Escape key
   useEffect(() => {
@@ -60,7 +67,8 @@ export function ConfirmProvider({ children }: { children: React.ReactNode }) {
     return () => document.removeEventListener('keydown', handleKeyDown);
   }, [state?.open]);
 
-  const handleTransitionEnd = () => {
+  const handleTransitionEnd = (e: React.TransitionEvent<HTMLDivElement>) => {
+    if (e.target !== e.currentTarget) return;
     if (!visible) {
       setState(null);
     }

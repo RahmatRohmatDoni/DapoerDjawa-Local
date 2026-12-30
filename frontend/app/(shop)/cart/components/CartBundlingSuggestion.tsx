@@ -55,7 +55,7 @@ export default function CartBundlingSuggestion({ cartProductNames, userId }: Car
           {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ productNames: cartProductNames }),
+            body: JSON.stringify({ productNames: cartProductNames.slice(0, 20) }),
             signal: controller.signal,
           },
           15000,

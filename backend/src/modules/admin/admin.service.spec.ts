@@ -23,10 +23,10 @@ describe('AdminService', () => {
   let service: AdminService;
   let prisma: {
     user: { findMany: jest.Mock; findUnique: jest.Mock; create: jest.Mock; update: jest.Mock };
-    adminInvite: { create: jest.Mock };
+    adminInvite: { create: jest.Mock; deleteMany: jest.Mock };
     authSession: { updateMany: jest.Mock };
     order: { findMany: jest.Mock; findUnique: jest.Mock; count: jest.Mock; updateMany: jest.Mock };
-    produk: { findFirst: jest.Mock; findUnique: jest.Mock; create: jest.Mock; update: jest.Mock; delete: jest.Mock };
+    produk: { findMany: jest.Mock; findFirst: jest.Mock; findUnique: jest.Mock; create: jest.Mock; update: jest.Mock; delete: jest.Mock };
     produkVarian: {
       findMany: jest.Mock;
       findUnique: jest.Mock;
@@ -42,7 +42,7 @@ describe('AdminService', () => {
   let auditService: { log: jest.Mock };
   let mailService: { sendAdminInviteEmail: jest.Mock };
   let storageService: { deleteProductImagesIfUnused: jest.Mock };
-  let eventsService: { emitOrderUpdate: jest.Mock };
+  let eventsService: { emitOrderUpdate: jest.Mock; disconnectUser: jest.Mock };
   let paymentService: { cancelMidtransTransaction: jest.Mock };
 
   const owner: CurrentUserPayload = { id: 'owner-1', email: 'owner@gmail.com', role: 'owner' };
@@ -50,10 +50,10 @@ describe('AdminService', () => {
   beforeEach(async () => {
     prisma = {
       user: { findMany: jest.fn(), findUnique: jest.fn(), create: jest.fn(), update: jest.fn() },
-      adminInvite: { create: jest.fn() },
+      adminInvite: { create: jest.fn(), deleteMany: jest.fn() },
       authSession: { updateMany: jest.fn() },
       order: { findMany: jest.fn(), findUnique: jest.fn(), count: jest.fn(), updateMany: jest.fn() },
-      produk: { findFirst: jest.fn(), findUnique: jest.fn(), create: jest.fn(), update: jest.fn(), delete: jest.fn() },
+      produk: { findMany: jest.fn(), findFirst: jest.fn(), findUnique: jest.fn(), create: jest.fn(), update: jest.fn(), delete: jest.fn() },
       produkVarian: {
         findMany: jest.fn(),
         findUnique: jest.fn(),
@@ -72,8 +72,8 @@ describe('AdminService', () => {
     auditService = { log: jest.fn().mockResolvedValue(undefined) };
     mailService = { sendAdminInviteEmail: jest.fn().mockResolvedValue(undefined) };
     storageService = { deleteProductImagesIfUnused: jest.fn().mockResolvedValue(undefined) };
-    eventsService = { emitOrderUpdate: jest.fn() };
-    paymentService = { cancelMidtransTransaction: jest.fn().mockResolvedValue(undefined) };
+    eventsService = { emitOrderUpdate: jest.fn(), disconnectUser: jest.fn() };
+    paymentService = { cancelMidtransTransaction: jest.fn().mockResolvedValue(true) };
 
     const module: TestingModule = await Test.createTestingModule({
       providers: [
@@ -94,7 +94,7 @@ describe('AdminService', () => {
 
   describe('Admin users management', () => {
     it('promotes an existing regular user to admin', async () => {
-      prisma.user.findUnique.mockResolvedValue({ id_user: 'u2', email: 'u2@gmail.com', role: 'user' });
+      prisma.user.findUnique.mockResolvedValue({ id_user: 'u2', email: 'u2@gmail.com', role: 'user', email_verified_at: new Date() });
       prisma.user.update.mockResolvedValue({ id_user: 'u2', email: 'u2@gmail.com', nama_user: 'U2', role: 'admin' });
 
       const res = await service.inviteAdmin('u2@gmail.com', 'U2', null, null, 'http://localhost:3000', owner);
@@ -104,11 +104,42 @@ describe('AdminService', () => {
       expect(auditService.log).toHaveBeenCalled();
     });
 
-    it('rejects inviting an existing admin/owner and creates invite token for new admin', async () => {
-      prisma.user.findUnique.mockResolvedValueOnce({ id_user: 'a1', email: 'a@gmail.com', role: 'admin' });
+    it('rejects inviting an existing active admin/owner, resends for unverified admin, and creates invite token for new admin', async () => {
+      prisma.user.findUnique.mockResolvedValueOnce({
+        id_user: 'a1',
+        email: 'a@gmail.com',
+        role: 'admin',
+        email_verified_at: new Date(),
+        password_hash: 'hashed-pw',
+      });
       await expect(
         service.inviteAdmin('a@gmail.com', 'A', null, null, 'http://localhost:3000', owner),
       ).rejects.toThrow(ConflictException);
+
+      // Unverified pending admin with no password can be re-invited
+      prisma.user.findUnique.mockResolvedValueOnce({
+        id_user: 'a-pending',
+        email: 'pending@gmail.com',
+        nama_user: 'Pending Admin',
+        role: 'admin',
+        email_verified_at: null,
+        password_hash: null,
+      });
+      prisma.adminInvite.deleteMany.mockResolvedValueOnce({ count: 1 });
+      prisma.adminInvite.create.mockResolvedValueOnce({ id: 'inv-resend' });
+      const resent = await service.inviteAdmin(
+        'pending@gmail.com',
+        'Pending Admin',
+        null,
+        null,
+        'http://localhost:3000',
+        owner,
+      );
+      expect(resent.resent).toBe(true);
+      expect(resent.inviteUrl).toContain('http://localhost:3000/invite?token=');
+      expect(prisma.adminInvite.deleteMany).toHaveBeenCalledWith({
+        where: { user_id: 'a-pending', accepted_at: null },
+      });
 
       prisma.user.findUnique.mockResolvedValueOnce(null);
       prisma.user.create.mockResolvedValue({
@@ -223,7 +254,7 @@ describe('AdminService', () => {
 
   describe('Admin products CRUD', () => {
     it('creates, updates, and deletes product variants while cleaning up unused local images', async () => {
-      prisma.produk.findFirst.mockResolvedValue(null);
+      prisma.produk.findMany.mockResolvedValue([]);
       prisma.produk.findUnique.mockResolvedValue(null);
       prisma.produk.create.mockResolvedValue({ id: 'prod-1', nama_produk: 'Nastar', slug: 'nastar' });
       prisma.produkVarian.create.mockResolvedValue({
@@ -300,11 +331,13 @@ describe('AdminService', () => {
     });
 
     it('rejects duplicate (produk_id, ukuran) case-insensitively on createProduct', async () => {
-      prisma.produk.findFirst.mockResolvedValueOnce({
-        id: 'prod-1',
-        nama_produk: 'Nastar',
-        produk_varian: [{ id: 'v-1', ukuran: '500gr', img: '/uploads/foto-produk/main.png' }],
-      });
+      prisma.produk.findMany.mockResolvedValueOnce([
+        {
+          id: 'prod-1',
+          nama_produk: 'Nastar',
+          produk_varian: [{ id: 'v-1', ukuran: '500gr', img: '/uploads/foto-produk/main.png' }],
+        },
+      ]);
 
       await expect(
         service.createProduct(

@@ -38,11 +38,20 @@ type KomerceCostItem = {
 z.config({ jitless: true });
 
 const checkoutSchema = z.object({
-  name: z.string().min(3, 'Nama minimal 3 karakter').regex(/^[a-zA-Z\s.'\-]+$/, 'Nama hanya boleh berisi huruf, spasi, titik, atau tanda hubung'),
-  phone: z.string().regex(/^(\+62|62|0)[0-9]{8,13}$/, 'Format nomor HP tidak valid (contoh: 08123456789)'),
-  postalCode: z.string().min(5, 'Kode pos wajib 5 angka').regex(/^[0-9]{5}$/, 'Harus 5 digit angka'),
-  street: z.string().min(10, 'Alamat terlalu singkat, lengkapi detail jalan/blok'),
-  customerNote: z.string().optional(),
+  name: z
+    .string()
+    .trim()
+    .min(3, 'Nama minimal 3 karakter')
+    .max(100, 'Nama maksimal 100 karakter')
+    .regex(/^[a-zA-Z\s.'\-]+$/, 'Nama hanya boleh berisi huruf, spasi, titik, atau tanda hubung'),
+  phone: z.string().trim().regex(/^(\+62|62|0)[0-9]{8,13}$/, 'Format nomor HP tidak valid (contoh: 08123456789)'),
+  postalCode: z.string().trim().min(5, 'Kode pos wajib 5 angka').regex(/^[0-9]{5}$/, 'Harus 5 digit angka'),
+  street: z
+    .string()
+    .trim()
+    .min(10, 'Alamat terlalu singkat, lengkapi detail jalan/blok')
+    .max(500, 'Alamat maksimal 500 karakter'),
+  customerNote: z.string().max(500, 'Catatan maksimal 500 karakter').optional(),
   destinationId: z.string().min(1, 'Wajib memilih kecamatan tujuan'),
   destinationLabel: z.string().min(1, 'Wajib memilih kecamatan tujuan'),
   courierName: z.string().min(1, 'Wajib memilih jasa kurir'),
@@ -393,6 +402,19 @@ export default function CheckoutClient() {
         throw new Error(finalizeErr.error || finalizeErr.message || 'Gagal memproses pesanan di server.');
       }
 
+      // Pesanan gratis (total 0, mis. promo 100%): backend langsung menandai paid,
+      // tidak perlu token Midtrans.
+      const finalizeJson = await safeJson<{ status?: string }>(finalizeRes);
+      if (finalizeJson?.status === 'paid') {
+        return {
+          token: 'free-order',
+          provider: 'free',
+          order_id: orderData?.id || orderId || '',
+          invoice_number: orderData?.invoice_number,
+          gross_amount: 0,
+        };
+      }
+
       const response = await apiFetch(
         '/payment/tokenize',
         {
@@ -414,7 +436,16 @@ export default function CheckoutClient() {
           Math.max(0, (orderData?.subtotal || 0) - (orderData?.discount || 0) + formData.courierPrice),
       };
     },
-    onSuccess: (tokenResult: TokenizeResult) => {
+    onSuccess: async (tokenResult: TokenizeResult) => {
+      if (tokenResult.provider === 'free') {
+        toast.add({ type: 'success', title: 'Pesanan Berhasil!' });
+        await Promise.all([
+          queryClient.invalidateQueries({ queryKey: ['orderHistory'] }),
+          queryClient.invalidateQueries({ queryKey: ['draftOrder', orderId] }),
+        ]);
+        router.push(`/order-success?order_id=${orderId}`);
+        return;
+      }
       if (!IS_MIDTRANS_MODE || tokenResult.provider === 'mock') {
         setIsSnapOpen(true);
         setMockPaymentSession({
@@ -427,6 +458,7 @@ export default function CheckoutClient() {
 
       if (window.snap) {
         setIsSnapOpen(true);
+        try {
         window.snap.pay(tokenResult.token, {
           onSuccess: async () => {
             setIsSnapOpen(false);
@@ -461,6 +493,17 @@ export default function CheckoutClient() {
             });
           },
         });
+        } catch (err) {
+          // snap.pay bisa gagal sinkron (iframe diblokir, token invalid): jangan biarkan
+          // isSnapOpen nyangkut true sehingga tombol terkunci di "Memproses...".
+          setIsSnapOpen(false);
+          toast.add({
+            type: 'error',
+            title: 'Gagal Membuka Jendela Pembayaran',
+            description:
+              err instanceof Error ? err.message : 'Silakan coba lagi atau lanjutkan dari Riwayat Pesanan.',
+          });
+        }
       } else {
         toast.add({ type: 'error', title: 'Midtrans belum dimuat.' });
       }
@@ -479,6 +522,21 @@ export default function CheckoutClient() {
       <div className="container mx-auto py-24 md:py-32 px-4 text-center text-red-500 font-medium flex flex-col items-center">
         <AlertCircle className="w-12 h-12 mb-4 text-red-400" />
         <p>Akses ditolak: ID Pesanan tidak ditemukan.</p>
+      </div>
+    );
+  }
+
+  if (isError) {
+    return (
+      <div className="container mx-auto py-24 md:py-32 px-4 text-center flex flex-col items-center max-w-md">
+        <AlertCircle className="w-12 h-12 mb-4 text-red-400" />
+        <h2 className="text-xl font-bold text-gray-900 mb-2">Gagal Memuat Pesanan</h2>
+        <p className="text-sm text-gray-600 mb-6">
+          Data pesanan tidak dapat dimuat. Periksa koneksi Anda lalu muat ulang halaman, atau kembali ke Riwayat Pesanan.
+        </p>
+        <Link href="/orders" className="bg-black text-white px-6 py-3 rounded-xl text-sm font-bold hover:bg-gray-800 transition">
+          Lihat Riwayat Pesanan
+        </Link>
       </div>
     );
   }

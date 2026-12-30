@@ -39,6 +39,15 @@ penyusunan skripsi/
 belajar.md
 
 # Local sales dataset (contains customer phone numbers) & local uploads
-Data Penjualan/
+docs/data/
 backend/uploads/
+
+# SQLite local database & temporary WAL/journal files
+backend/prisma/*.db
+backend/prisma/*.db-journal
+backend/prisma/*.db-wal
+backend/prisma/*.db-shm
+
+# Local desktop tools exceeding GitHub 100 MB file limit
+tools/camunda-modeler/
 

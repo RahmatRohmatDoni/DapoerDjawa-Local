@@ -232,22 +232,20 @@ export class AuthService {
       }
     }
 
-    const passwordHash = await bcrypt.hash(dto.password, 10);
+    const pendingPasswordHash = await bcrypt.hash(dto.password, 10);
 
+    // Akun yang sudah ada tapi belum terverifikasi: jangan langsung menimpa
+    // password_hash di tabel user sebelum OTP diverifikasi. Simpan password & nama
+    // baru pada record OtpCode sehingga baru diterapkan secara atomik saat pemilik
+    // email asli memverifikasi OTP (mencegah pre-hijacking dua arah).
     const user = existing
-      ? await this.prisma.user.update({
-          where: { id_user: existing.id_user },
-          data: {
-            nama_user: nama,
-            password_hash: passwordHash,
-          },
-        })
+      ? existing
       : await this.prisma.user.create({
           data: {
             email,
             nama_user: nama,
             role: 'user',
-            password_hash: passwordHash,
+            password_hash: pendingPasswordHash,
             email_verified_at: null,
             is_active: true,
           },
@@ -265,11 +263,13 @@ export class AuthService {
         email,
         purpose: 'signup',
         code_hash: this.hashOtp(email, code),
+        pending_password_hash: pendingPasswordHash,
+        pending_nama_user: nama,
         expires_at: new Date(Date.now() + OTP_TTL_MS),
       },
     });
 
-    await this.mailService.sendOtpEmail(email, nama, code);
+    await this.mailService.sendOtpEmail(email, nama || user.nama_user, code);
 
     return {
       success: true,
@@ -351,6 +351,12 @@ export class AuthService {
         where: { id_user: found.id_user },
         data: {
           email_verified_at: found.email_verified_at ?? now,
+          ...(!found.email_verified_at && otp.pending_password_hash
+            ? { password_hash: otp.pending_password_hash }
+            : {}),
+          ...(!found.email_verified_at && otp.pending_nama_user
+            ? { nama_user: otp.pending_nama_user }
+            : {}),
         },
       });
     });
@@ -397,11 +403,13 @@ export class AuthService {
         email,
         purpose: 'signup',
         code_hash: this.hashOtp(email, code),
+        pending_password_hash: latest?.pending_password_hash ?? null,
+        pending_nama_user: latest?.pending_nama_user ?? null,
         expires_at: new Date(Date.now() + OTP_TTL_MS),
       },
     });
 
-    await this.mailService.sendOtpEmail(email, user.nama_user, code);
+    await this.mailService.sendOtpEmail(email, latest?.pending_nama_user || user.nama_user, code);
 
     return {
       success: true,
@@ -761,6 +769,10 @@ export class AuthService {
       throw new ForbiddenException('Hak akses undangan admin ini sudah dicabut');
     }
 
+    if (invite.user.email_verified_at && invite.user.password_hash) {
+      throw new ForbiddenException('Akun admin ini sudah aktif. Undangan tidak lagi berlaku.');
+    }
+
     const passwordHash = await bcrypt.hash(dto.password, 10);
     const now = new Date();
     const updatedUser = await this.prisma.$transaction(async (tx) => {
@@ -781,6 +793,9 @@ export class AuthService {
       });
       if (!freshUser || freshUser.role.trim().toLowerCase() !== 'admin') {
         throw new ForbiddenException('Hak akses undangan admin ini sudah dicabut');
+      }
+      if (freshUser.email_verified_at && freshUser.password_hash) {
+        throw new ForbiddenException('Akun admin ini sudah aktif. Undangan tidak lagi berlaku.');
       }
 
       await tx.authSession.updateMany({

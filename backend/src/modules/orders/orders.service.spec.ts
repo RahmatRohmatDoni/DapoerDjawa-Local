@@ -43,7 +43,7 @@ describe('OrdersService', () => {
     };
     shippingService = { getRates: jest.fn() };
     eventsService = { emitOrderUpdate: jest.fn() };
-    paymentService = { cancelMidtransTransaction: jest.fn().mockResolvedValue(undefined) };
+    paymentService = { cancelMidtransTransaction: jest.fn().mockResolvedValue(true) };
 
     const module: TestingModule = await Test.createTestingModule({
       providers: [
@@ -153,7 +153,7 @@ describe('OrdersService', () => {
 
       expect(res.success).toBe(true);
       expect(res.grand_total).toBe(150000);
-      expect(prisma.$executeRaw).toHaveBeenCalled();
+      expect(prisma.$transaction).toHaveBeenCalledTimes(1);
       expect(prisma.promoCode.updateMany).toHaveBeenCalledWith({
         where: { id: 'p1', is_active: true, used_count: { lt: 50 } },
         data: { used_count: { increment: 1 } },

@@ -145,10 +145,18 @@ describe('ProfileService', () => {
   });
 
   it('trims whitespace in Profile & Address DTOs and returns Indonesian validation message', async () => {
-    const profileDto = plainToInstance(UpdateProfileDto, { nama_user: ' A ' });
+    const profileDto = plainToInstance(UpdateProfileDto, { nama_user: ' A ', no_hp: '1234' });
     const profileErrors = await validate(profileDto);
-    expect(profileErrors).toHaveLength(1);
-    expect(profileErrors[0].constraints?.minLength).toBe('Nama minimal 2 karakter');
+    expect(profileErrors).toHaveLength(2);
+    expect(profileErrors.find((e) => e.property === 'nama_user')?.constraints?.minLength).toBe(
+      'Nama minimal 2 karakter',
+    );
+    expect(profileErrors.find((e) => e.property === 'no_hp')?.constraints?.matches).toBe(
+      'Format nomor HP tidak valid',
+    );
+
+    const validClearPhone = plainToInstance(UpdateProfileDto, { no_hp: '' });
+    expect(await validate(validClearPhone)).toHaveLength(0);
 
     const addrDto = plainToInstance(CreateAddressDto, {
       recipient_name: '   ',

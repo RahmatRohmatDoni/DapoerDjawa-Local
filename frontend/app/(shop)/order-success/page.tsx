@@ -24,6 +24,7 @@ export default async function OrderSuccessPage({
   const statusParam = typeof status === 'string' ? status.toLowerCase() : undefined;
 
   let orderRecord: { invoice_number: string | null; status: string | null } | null = null;
+  let loadFailed = false;
 
   if (orderId) {
     try {
@@ -46,9 +47,11 @@ export default async function OrderSuccessPage({
             status: json.data.status ?? null,
           };
         }
+      } else if (res.status !== 404 && res.status !== 401 && res.status !== 403) {
+        loadFailed = true;
       }
     } catch {
-      orderRecord = null;
+      loadFailed = true;
     }
   }
 
@@ -57,13 +60,14 @@ export default async function OrderSuccessPage({
     orderStatus === 'paid' ||
     orderStatus === 'shipped' ||
     orderStatus === 'delivered';
+  const isCancelRequested = orderStatus === 'cancel_requested';
   const isCancelledOrFailed =
     orderStatus === 'cancelled' ||
     orderStatus === 'refunded' ||
-    orderStatus === 'returned' ||
-    orderStatus === 'cancel_requested';
+    orderStatus === 'returned';
   const isPending =
     !isSuccess &&
+    !isCancelRequested &&
     !isCancelledOrFailed &&
     (statusParam === 'pending' || orderStatus === 'pending' || orderStatus === 'draft');
   const invoiceNumber = orderRecord?.invoice_number || null;
@@ -72,7 +76,21 @@ export default async function OrderSuccessPage({
     <section className="bg-gray-50 text-gray-800 min-h-screen flex flex-col">
       <main className="container mx-auto max-w-lg px-4 sm:px-6 pt-28 md:pt-36 pb-16 flex-1 flex items-start justify-center">
         <div className="bg-white rounded-2xl shadow-sm border border-gray-100 p-8 md:p-12 w-full text-center">
-          {!orderRecord ? (
+          {!orderRecord && loadFailed ? (
+            <>
+              <div className="flex justify-center mb-6">
+                <div className="w-20 h-20 rounded-full bg-amber-50 flex items-center justify-center">
+                  <AlertCircle className="w-12 h-12 text-amber-500" strokeWidth={1.5} />
+                </div>
+              </div>
+              <h1 className="text-2xl md:text-3xl font-extrabold text-gray-900 tracking-tight mb-2">
+                Gagal Memuat Status Pesanan
+              </h1>
+              <p className="text-gray-600 text-sm md:text-base leading-relaxed mb-8 max-w-sm mx-auto">
+                Server sedang sibuk atau koneksi terputus. Pesanan kamu tetap aman — muat ulang halaman ini atau cek Riwayat Pesanan.
+              </p>
+            </>
+          ) : !orderRecord ? (
             <>
               <div className="flex justify-center mb-6 animate-[badgePop_0.4s_ease-out_both]">
                 <div className="w-20 h-20 rounded-full bg-gray-100 flex items-center justify-center">
@@ -86,6 +104,25 @@ export default async function OrderSuccessPage({
                 Kami tidak dapat menemukan data pesanan tersebut di akun Anda. Silakan periksa halaman Riwayat Pesanan.
               </p>
             </>
+          ) : isCancelRequested ? (
+            <>
+              <div className="flex justify-center mb-6 animate-[badgePop_0.4s_ease-out_both]">
+                <div className="w-20 h-20 rounded-full bg-amber-50 flex items-center justify-center">
+                  <Clock className="w-12 h-12 text-amber-500" strokeWidth={1.5} />
+                </div>
+              </div>
+              <h1 className="text-2xl md:text-3xl font-extrabold text-gray-900 tracking-tight mb-2">
+                Pengajuan Pembatalan Dikirim
+              </h1>
+              {invoiceNumber && (
+                <p className="text-sm text-gray-600 font-medium mb-4">
+                  No. Invoice: <span className="font-mono font-bold text-gray-800">{invoiceNumber}</span>
+                </p>
+              )}
+              <p className="text-gray-600 text-sm md:text-base leading-relaxed mb-8 max-w-sm mx-auto">
+                Pengajuan pembatalan pesanan Anda sedang menunggu persetujuan Admin/Owner. Status pesanan akan diperbarui setelah ditinjau.
+              </p>
+            </>
           ) : isCancelledOrFailed ? (
             <>
               <div className="flex justify-center mb-6 animate-[badgePop_0.4s_ease-out_both]">
@@ -94,7 +131,11 @@ export default async function OrderSuccessPage({
                 </div>
               </div>
               <h1 className="text-2xl md:text-3xl font-extrabold text-gray-900 tracking-tight mb-2">
-                Pesanan Dibatalkan
+                {orderStatus === 'refunded'
+                  ? 'Pesanan Di-refund'
+                  : orderStatus === 'returned'
+                    ? 'Pesanan Diretur'
+                    : 'Pesanan Dibatalkan'}
               </h1>
               {invoiceNumber && (
                 <p className="text-sm text-gray-600 font-medium mb-4">
@@ -102,7 +143,11 @@ export default async function OrderSuccessPage({
                 </p>
               )}
               <p className="text-gray-600 text-sm md:text-base leading-relaxed mb-8 max-w-sm mx-auto">
-                Status pesanan Anda saat ini adalah <strong>{orderStatus}</strong>. Stok produk telah dikembalikan secara otomatis.
+                {orderStatus === 'refunded'
+                  ? 'Status pesanan Anda saat ini adalah refunded. Pengembalian dana diproses oleh pengelola sesuai ketentuan.'
+                  : orderStatus === 'returned'
+                    ? 'Status pesanan Anda saat ini adalah returned. Paket retur telah diterima kembali oleh toko.'
+                    : 'Status pesanan Anda saat ini adalah cancelled. Stok produk telah dikembalikan secara otomatis.'}
               </p>
             </>
           ) : (

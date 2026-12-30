@@ -138,6 +138,10 @@ describe('PaymentService', () => {
       const res = await service.createSnapToken(orderId, 'user-1');
       expect(res).toEqual({ token: 'real-snap-token', provider: 'midtrans' });
       expect(global.fetch).toHaveBeenCalledTimes(2);
+      expect(prisma.order.updateMany).toHaveBeenCalledWith({
+        where: { id: orderId, status: 'pending' },
+        data: { midtrans_order_id: expect.stringMatching(new RegExp(`^${orderId}-`)) },
+      });
 
       (global.fetch as jest.Mock).mockRejectedValueOnce(new Error('network error'));
       await expect(service.createSnapToken(orderId, 'user-1')).rejects.toThrow(BadGatewayException);
@@ -383,6 +387,40 @@ describe('PaymentService', () => {
         payment_type: 'qris',
       });
       expect(pendingRefund.status).toBe('pending');
+    });
+
+    it('formats echannel as Mandiri Bill Payment and ignores partial_chargeback without changing status', async () => {
+      const { service, prisma } = await createService('mock');
+
+      prisma.order.findUnique.mockResolvedValueOnce(baseOrder);
+      prisma.order.updateMany.mockResolvedValueOnce({ count: 1 });
+      const echannelRes = await service.handleWebhook({
+        order_id: orderId,
+        status_code: '200',
+        gross_amount: '150000.00',
+        signature_key: sign(orderId, '200', '150000.00'),
+        transaction_status: 'settlement',
+        payment_type: 'echannel',
+      });
+      expect(echannelRes.status).toBe('paid');
+      expect(echannelRes.payment_method).toBe('Mandiri Bill Payment');
+
+      jest.clearAllMocks();
+      prisma.order.findUnique.mockResolvedValueOnce({
+        ...baseOrder,
+        status: 'delivered',
+        payment_method: 'Mandiri Bill Payment',
+      });
+      const partialCb = await service.handleWebhook({
+        order_id: orderId,
+        status_code: '200',
+        gross_amount: '150000.00',
+        signature_key: sign(orderId, '200', '150000.00'),
+        transaction_status: 'partial_chargeback',
+        payment_type: 'echannel',
+      });
+      expect(partialCb.status).toBe('delivered');
+      expect(prisma.order.updateMany).not.toHaveBeenCalled();
     });
   });
 });

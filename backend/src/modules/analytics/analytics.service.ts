@@ -1,4 +1,4 @@
-import { HttpException, HttpStatus, Injectable, Logger } from '@nestjs/common';
+import { BadRequestException, HttpException, HttpStatus, Injectable, Logger } from '@nestjs/common';
 import { PrismaService } from '../../prisma/prisma.service';
 import { MemoryCache } from '../../common/utils/cache.util';
 import { runFpGrowth } from './fp-growth.engine';
@@ -103,19 +103,26 @@ export class AnalyticsService {
 
       const lowerName = trimmedName.toLowerCase();
 
-      const [rules2Raw, rules3Raw] = await Promise.all([
+      const [rules2Raw, rules3Raw, reverseRaw] = await Promise.all([
         this.prisma.fpGrowthRule.findMany({
-          where: { product_a: { equals: trimmedName, mode: 'insensitive' } },
+          where: { product_a: { contains: trimmedName } },
           orderBy: { confidence: 'desc' },
-          take: 10,
+          take: 25,
         }),
         this.prisma.fpGrowthRule.findMany({
           where: {
             product_c: { not: null },
-            product_a: { contains: trimmedName, mode: 'insensitive' },
+            product_a: { contains: trimmedName },
           },
           orderBy: { confidence: 'desc' },
-          take: 10,
+          take: 25,
+        }),
+        // Aturan kebalikan: produk yang sedang dilihat pernah menjadi consequent (product_b),
+        // sehingga antecedent-nya juga layak direkomendasikan.
+        this.prisma.fpGrowthRule.findMany({
+          where: { product_b: { contains: trimmedName } },
+          orderBy: { confidence: 'desc' },
+          take: 25,
         }),
       ]);
 
@@ -148,7 +155,22 @@ export class AnalyticsService {
             .includes(lowerName),
         );
 
-      const allRules = [...rules2, ...rules3];
+      const reverseRules = reverseRaw
+        .map(normalizeRule)
+        .filter((r) => Boolean(r.product_b) && r.product_b.trim().toLowerCase() === lowerName)
+        .flatMap((r) => {
+          const out: Array<typeof r> = [];
+          const pushName = (name: string | null | undefined) => {
+            const clean = (name || '').trim();
+            if (!clean || clean.toLowerCase() === lowerName) return;
+            out.push({ ...r, product_a: r.product_b, product_b: clean });
+          };
+          for (const part of r.product_a.split(',')) pushName(part);
+          if (r.product_c) pushName(r.product_c);
+          return out;
+        });
+
+      const allRules = [...rules2, ...rules3, ...reverseRules];
       if (!allRules.length) return EMPTY_RESULT;
 
       const bestRuleMap = new Map<string, (typeof allRules)[0]>();
@@ -168,7 +190,7 @@ export class AnalyticsService {
       const produkData = await this.prisma.produk.findMany({
         where: {
           OR: recommendedNames.map((n) => ({
-            nama_produk: { equals: n, mode: 'insensitive' as const },
+            nama_produk: { contains: n },
           })),
         },
         include: {
@@ -195,7 +217,8 @@ export class AnalyticsService {
             support: rule.support,
           };
         })
-        .filter(Boolean);
+        .filter(Boolean)
+        .slice(0, 6);
 
       const result = { success: true, recommendations, source: 'fp-growth' };
       if (recommendations.length > 0) {
@@ -228,51 +251,70 @@ export class AnalyticsService {
       }));
 
       const cartNameSet = new Set(trimmedNames.map((n) => n.toLowerCase()));
-      const filteredRules = rules.filter((r) => {
-        const target = r.product_b.trim().toLowerCase();
-        if (cartNameSet.has(target)) return false;
+      type Candidate = {
+        rule: (typeof rules)[number];
+        targetKey: string;
+        targetName: string;
+        becauseOf: string;
+        allInCart: boolean;
+      };
+      const candidates: Candidate[] = [];
+      for (const r of rules) {
+        const targetName = r.product_b.trim();
+        const targetKey = targetName.toLowerCase();
+        if (!targetKey) continue;
         const antecedents = r.product_a
           .split(',')
-          .map((s) => s.trim().toLowerCase())
+          .map((s) => s.trim())
           .filter(Boolean);
-        return antecedents.some((a) => cartNameSet.has(a));
-      });
-      if (!filteredRules.length) return EMPTY_RESULT;
-
-      const bestRuleMap = new Map<string, (typeof filteredRules)[0]>();
-      for (const rule of filteredRules) {
-        const key = rule.product_b.trim().toLowerCase();
-        const ruleAll = rule.product_a
-          .split(',')
-          .every((s) => cartNameSet.has(s.trim().toLowerCase()));
-        const existing = bestRuleMap.get(key);
-        if (!existing) {
-          bestRuleMap.set(key, rule);
-        } else {
-          const existingAll = existing.product_a
-            .split(',')
-            .every((s) => cartNameSet.has(s.trim().toLowerCase()));
-          if (
-            (ruleAll && !existingAll) ||
-            (ruleAll === existingAll && rule.confidence > existing.confidence)
-          ) {
-            bestRuleMap.set(key, rule);
+        const matched = antecedents.filter((a) => cartNameSet.has(a.toLowerCase()));
+        if (!cartNameSet.has(targetKey) && matched.length > 0) {
+          candidates.push({
+            rule: r,
+            targetKey,
+            targetName,
+            becauseOf: matched.join(', '),
+            allInCart: matched.length === antecedents.length,
+          });
+        }
+        // Arah sebaliknya: product_b ada di keranjang -> tawarkan antecedent yang belum ada.
+        if (cartNameSet.has(targetKey)) {
+          for (const a of antecedents) {
+            if (cartNameSet.has(a.toLowerCase())) continue;
+            candidates.push({
+              rule: r,
+              targetKey: a.toLowerCase(),
+              targetName: a,
+              becauseOf: r.product_b,
+              allInCart: false,
+            });
           }
         }
       }
+      if (!candidates.length) return EMPTY_RESULT;
 
-      const uniqueRules = Array.from(bestRuleMap.values()).sort((a, b) => {
-        const aAll = a.product_a.split(',').every((s) => cartNameSet.has(s.trim().toLowerCase())) ? 1 : 0;
-        const bAll = b.product_a.split(',').every((s) => cartNameSet.has(s.trim().toLowerCase())) ? 1 : 0;
-        if (aAll !== bAll) return bAll - aAll;
-        return b.confidence - a.confidence;
+      const bestRuleMap = new Map<string, Candidate>();
+      for (const c of candidates) {
+        const existing = bestRuleMap.get(c.targetKey);
+        if (
+          !existing ||
+          (c.allInCart && !existing.allInCart) ||
+          (c.allInCart === existing.allInCart && c.rule.confidence > existing.rule.confidence)
+        ) {
+          bestRuleMap.set(c.targetKey, c);
+        }
+      }
+
+      const uniqueCandidates = Array.from(bestRuleMap.values()).sort((a, b) => {
+        if (a.allInCart !== b.allInCart) return a.allInCart ? -1 : 1;
+        return b.rule.confidence - a.rule.confidence;
       });
 
-      const recommendedNames = uniqueRules.map((r) => r.product_b);
+      const recommendedNames = uniqueCandidates.map((c) => c.targetName);
       const produkData = await this.prisma.produk.findMany({
         where: {
           OR: recommendedNames.map((n) => ({
-            nama_produk: { equals: n, mode: 'insensitive' as const },
+            nama_produk: { contains: n },
           })),
         },
         include: {
@@ -281,10 +323,11 @@ export class AnalyticsService {
       });
       if (!produkData.length) return EMPTY_RESULT;
 
-      const recommendations = uniqueRules
-        .map((rule) => {
-          const targetLower = rule.product_b.trim().toLowerCase();
-          const produk = produkData.find((p) => p.nama_produk.trim().toLowerCase() === targetLower);
+      const recommendations = uniqueCandidates
+        .map((c) => {
+          const produk = produkData.find(
+            (p) => p.nama_produk.trim().toLowerCase() === c.targetKey,
+          );
           if (!produk) return null;
           const varian =
             produk.produk_varian.find((v) => v.stok > 0) || produk.produk_varian[0];
@@ -298,9 +341,9 @@ export class AnalyticsService {
             variantId: varian.id,
             ukuran: varian.ukuran || 'Reguler',
             stok: varian.stok,
-            confidence: rule.confidence,
-            support: rule.support,
-            becauseOf: rule.product_a,
+            confidence: c.rule.confidence,
+            support: c.rule.support,
+            becauseOf: c.becauseOf,
           };
         })
         .filter(Boolean)
@@ -313,9 +356,11 @@ export class AnalyticsService {
     }
   }
 
-  async getDashboardStats(_timeframe?: string): Promise<DashboardStats> {
+  async getDashboardStats(timeframe?: string): Promise<DashboardStats> {
     try {
-      const cacheKey = 'dashboard:all';
+      const tfRaw = (timeframe || 'all').trim().toLowerCase();
+      const tf = tfRaw === 'thismonth' || tfRaw === 'thisyear' ? tfRaw : 'all';
+      const cacheKey = `dashboard:${tf}`;
       const cached = this.dashboardCache.get<DashboardStats>(cacheKey);
       if (cached) return cached;
 
@@ -326,6 +371,12 @@ export class AnalyticsService {
       const cutoff30dMs = witaDayStartUtcMs(nowWita.year, nowWita.month, nowWita.day - 29);
       const startOfMonthMs = witaDayStartUtcMs(nowWita.year, nowWita.month, 1);
       const startOfYearMs = witaDayStartUtcMs(nowWita.year, 0, 1);
+      const timeframeCutoffMs =
+        tf === 'thismonth'
+          ? startOfMonthMs
+          : tf === 'thisyear'
+            ? startOfYearMs
+            : Number.NEGATIVE_INFINITY;
 
       const [orders, totalProducts, rulesRaw, variantsData] = await Promise.all([
         this.prisma.order.findMany({
@@ -401,6 +452,8 @@ export class AnalyticsService {
       }
 
       let totalRevenue = 0;
+      let totalOrdersInTimeframe = 0;
+      let allRevenue = 0;
       const productCounts = new Map<string, { nama: string; terjual: number; harga: string }>();
 
       const hourlyMap = new Map<number, PeriodBucket>();
@@ -419,8 +472,15 @@ export class AnalyticsService {
 
       for (const order of orders) {
         const revenue = Number(order.grand_total) || 0;
-        totalRevenue += revenue;
         const orderMs = new Date(order.created_at).getTime();
+        const inTimeframe = Number.isFinite(orderMs)
+          ? orderMs >= timeframeCutoffMs
+          : timeframeCutoffMs === Number.NEGATIVE_INFINITY;
+        allRevenue += revenue;
+        if (inTimeframe) {
+          totalRevenue += revenue;
+          totalOrdersInTimeframe += 1;
+        }
 
         if (Number.isFinite(orderMs)) {
           const orderWita = getWitaDateParts(orderMs);
@@ -468,18 +528,20 @@ export class AnalyticsService {
           monthlyMap.get(monthKey)!.orders += 1;
         }
 
-        for (const item of order.order_items) {
-          const formattedPrice = `Rp ${new Intl.NumberFormat('id-ID').format(Number(item.price))}`;
-          const existing = productCounts.get(item.product_name);
-          if (!existing) {
-            productCounts.set(item.product_name, {
-              nama: item.product_name,
-              terjual: Number(item.qty) || 0,
-              harga: formattedPrice,
-            });
-          } else {
-            existing.terjual += Number(item.qty) || 0;
-            existing.harga = formattedPrice;
+        if (inTimeframe) {
+          for (const item of order.order_items) {
+            const formattedPrice = `Rp ${new Intl.NumberFormat('id-ID').format(Number(item.price))}`;
+            const existing = productCounts.get(item.product_name);
+            if (!existing) {
+              productCounts.set(item.product_name, {
+                nama: item.product_name,
+                terjual: Number(item.qty) || 0,
+                harga: formattedPrice,
+              });
+            } else {
+              existing.terjual += Number(item.qty) || 0;
+              existing.harga = formattedPrice;
+            }
           }
         }
       }
@@ -509,7 +571,7 @@ export class AnalyticsService {
       const statsResult: DashboardStats = {
         success: true,
         totalRevenue,
-        totalOrders: orders.length,
+        totalOrders: totalOrdersInTimeframe,
         totalProducts,
         chartData: {
           today: chartToday,
@@ -521,7 +583,7 @@ export class AnalyticsService {
         },
         periodStats: {
           ...periodAcc,
-          allTime: { revenue: totalRevenue, orders: orders.length },
+          allTime: { revenue: allRevenue, orders: orders.length },
         },
         topProducts,
         activeRulesCount: fpGrowthRules.length,
@@ -537,7 +599,17 @@ export class AnalyticsService {
     }
   }
 
-  async generateFpGrowthRules(minSupport = 0.03, minConfidence = 0.5) {
+  async generateFpGrowthRules(minSupport?: number | null, minConfidence?: number | null) {
+    const support = minSupport ?? 0.03;
+    const confidence = minConfidence ?? 0.5;
+    if (
+      !Number.isFinite(support) || support < 0.01 || support > 0.5 ||
+      !Number.isFinite(confidence) || confidence < 0.1 || confidence > 1
+    ) {
+      throw new BadRequestException(
+        'Parameter FP-Growth tidak valid: minSupport harus 0.01-0.5 (1%-50%) dan minConfidence harus 0.1-1.0 (10%-100%)',
+      );
+    }
     try {
       const deliveredOrders = await this.prisma.order.findMany({
         where: { status: 'delivered' },
@@ -559,7 +631,6 @@ export class AnalyticsService {
 
       if (transactions.length === 0) {
         await this.prisma.$transaction(async (tx) => {
-          await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('fp_growth_rules_refresh'))`;
           await tx.fpGrowthRule.deleteMany({});
         });
         this.recommendationCache.clear();
@@ -574,14 +645,16 @@ export class AnalyticsService {
         };
       }
 
-      const fpResult = runFpGrowth(transactions, minSupport, minConfidence);
-      const rules = fpResult?.rules ?? [];
-      const processData = fpResult?.processData ?? null;
+      const fpResult = runFpGrowth(transactions, support, confidence);
+      if (!fpResult) {
+        throw new BadRequestException('Gagal menghitung aturan FP-Growth dengan parameter tersebut');
+      }
+      const rules = fpResult.rules ?? [];
+      const processData = fpResult.processData ?? null;
       const batchId = `batch-${Date.now()}`;
 
-      // Atomic swap with PostgreSQL transaction-level advisory lock to prevent concurrent wipe race
+      // Atomic swap inside a SQLite transaction (SQLite serializes write transactions)
       await this.prisma.$transaction(async (tx) => {
-        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('fp_growth_rules_refresh'))`;
         await tx.fpGrowthRule.deleteMany({});
         if (rules.length > 0) {
           await tx.fpGrowthRule.createMany({

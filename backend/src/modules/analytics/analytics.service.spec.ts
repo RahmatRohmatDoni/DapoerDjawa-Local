@@ -64,7 +64,8 @@ describe('AnalyticsService', () => {
             confidence: 0.6,
             lift: 1.2,
           },
-        ]);
+        ])
+        .mockResolvedValueOnce([]); // aturan kebalikan (product_b) — tidak ada
 
       prisma.produk.findMany.mockResolvedValue([
         {
@@ -88,11 +89,11 @@ describe('AnalyticsService', () => {
         }),
       );
       expect(second).toEqual(first);
-      expect(prisma.fpGrowthRule.findMany).toHaveBeenCalledTimes(2);
+      expect(prisma.fpGrowthRule.findMany).toHaveBeenCalledTimes(3);
       expect(prisma.produk.findMany).toHaveBeenCalledWith(
         expect.objectContaining({
           where: {
-            OR: [{ nama_produk: { equals: 'Kastengel', mode: 'insensitive' } }],
+            OR: [{ nama_produk: { contains: 'Kastengel' } }],
           },
         }),
       );
@@ -158,8 +159,8 @@ describe('AnalyticsService', () => {
         expect.objectContaining({
           where: {
             OR: [
-              { nama_produk: { equals: 'Putri Salju', mode: 'insensitive' } },
-              { nama_produk: { equals: 'Lidah Kucing', mode: 'insensitive' } },
+              { nama_produk: { contains: 'Putri Salju' } },
+              { nama_produk: { contains: 'Lidah Kucing' } },
             ],
           },
         }),
@@ -256,9 +257,17 @@ describe('AnalyticsService', () => {
       prisma.produkVarian.findMany.mockResolvedValue([]);
 
       const stats = await service.getDashboardStats('thisMonth');
-      expect(stats.totalRevenue).toBe(180000);
+      expect(stats.totalRevenue).toBe(80000);
+      expect(stats.totalOrders).toBe(1);
       expect(stats.periodStats.allTime).toEqual({ revenue: 180000, orders: 2 });
       expect(stats.topProducts[0]).toEqual(
+        expect.objectContaining({ nama: 'toString', terjual: 1 }),
+      );
+
+      const allTime = await service.getDashboardStats();
+      expect(allTime.totalRevenue).toBe(180000);
+      expect(allTime.totalOrders).toBe(2);
+      expect(allTime.topProducts[0]).toEqual(
         expect.objectContaining({ nama: 'constructor', terjual: 2 }),
       );
     });
@@ -270,7 +279,7 @@ describe('AnalyticsService', () => {
   });
 
   describe('generateFpGrowthRules', () => {
-    it('acquires advisory lock and wipes stale rules when there are no delivered transactions', async () => {
+    it('wipes stale rules atomically when there are no delivered transactions', async () => {
       prisma.order.findMany.mockResolvedValue([]);
       prisma.fpGrowthRule.deleteMany.mockResolvedValue({ count: 3 });
 
@@ -280,12 +289,11 @@ describe('AnalyticsService', () => {
       expect(res.rulesGenerated).toBe(0);
       expect(res.totalRules).toBe(0);
       expect(prisma.$transaction).toHaveBeenCalledTimes(1);
-      expect(prisma.$executeRaw).toHaveBeenCalled();
       expect(prisma.fpGrowthRule.deleteMany).toHaveBeenCalledWith({});
       expect(prisma.fpGrowthRule.createMany).not.toHaveBeenCalled();
     });
 
-    it('mines rules and atomically replaces fp_growth_rules under advisory lock', async () => {
+    it('mines rules and atomically replaces fp_growth_rules in a transaction', async () => {
       prisma.order.findMany.mockResolvedValue([
         { id: '1', order_items: [{ product_name: 'Nastar' }, { product_name: 'Kastengel' }] },
         { id: '2', order_items: [{ product_name: 'Nastar' }, { product_name: 'Kastengel' }] },
@@ -301,9 +309,16 @@ describe('AnalyticsService', () => {
       expect(res.success).toBe(true);
       expect(res.rulesGenerated).toBeGreaterThan(0);
       expect(res.totalRules).toBe(res.rulesGenerated);
-      expect(prisma.$executeRaw).toHaveBeenCalled();
+      expect(prisma.$transaction).toHaveBeenCalledTimes(1);
       expect(prisma.fpGrowthRule.deleteMany).toHaveBeenCalled();
       expect(prisma.fpGrowthRule.createMany).toHaveBeenCalled();
+    });
+
+    it('rejects out-of-range FP-Growth parameters per PRD-018 (1%-50% support, 10%-100% confidence)', async () => {
+      await expect(service.generateFpGrowthRules(0.005, 0.5)).rejects.toThrow(HttpException);
+      await expect(service.generateFpGrowthRules(0.6, 0.5)).rejects.toThrow(HttpException);
+      await expect(service.generateFpGrowthRules(0.03, 0.05)).rejects.toThrow(HttpException);
+      await expect(service.generateFpGrowthRules(0.03, 1.2)).rejects.toThrow(HttpException);
     });
   });
 });

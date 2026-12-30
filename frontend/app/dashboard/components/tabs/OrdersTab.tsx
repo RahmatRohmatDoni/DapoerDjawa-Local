@@ -1,9 +1,9 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import Image from 'next/image';
 import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query';
-import { API_URL, apiFetch, fetchWithTimeout } from '@/lib/api';
+import { API_URL, apiFetch, attemptSessionRefreshDetailed } from '@/lib/api';
 import { getStatusLabel, getStatusColorAdmin as getStatusColor } from '@/lib/constants';
 import { AlertCircle, CheckCircle2, ChevronLeft, ChevronRight, Clock, CreditCard, Eye, Loader2, MapPin, Package, RefreshCw, Search, Truck, X } from 'lucide-react';
 
@@ -64,9 +64,11 @@ export default function OrdersTab() {
   const [isCancelling, setIsCancelling] = useState(false);
   const [isRejectingCancel, setIsRejectingCancel] = useState(false);
   const [isMarkingDelivered, setIsMarkingDelivered] = useState(false);
+  const [isUpdatingStatus, setIsUpdatingStatus] = useState(false);
   const [isTracking, setIsTracking] = useState(false);
   const [isSimulatingMock, setIsSimulatingMock] = useState(false);
   const [trackingData, setTrackingData] = useState<TrackingHistory[] | null>(null);
+  const trackingSectionRef = useRef<HTMLDivElement>(null);
   const [currentPage, setCurrentPage] = useState(1);
   const [statusFilter, setStatusFilter] = useState('');
   const [searchInput, setSearchInput] = useState('');
@@ -142,7 +144,6 @@ export default function OrdersTab() {
     let isRecovering = false;
     let eventSource: EventSource | null = null;
     let reconnectTimer: number | null = null;
-    let refreshController: AbortController | null = null;
 
     const handleUpdate = () => {
       void queryClient.invalidateQueries({ queryKey: ['admin-orders'] });
@@ -181,27 +182,15 @@ export default function OrdersTab() {
         retryCount += 1;
         const delayMs = Math.min(1000 * 2 ** (retryCount - 1), 30000);
 
-        refreshController?.abort();
-        refreshController = new AbortController();
-        const signal = refreshController.signal;
-
         void (async () => {
-          let authExpired = false;
-          try {
-            const refreshRes = await fetchWithTimeout(
-              `${API_URL}/auth/refresh`,
-              { method: 'POST', signal },
-              10000,
-            );
-            if (refreshRes.status === 401 || refreshRes.status === 403) {
-              authExpired = true;
-            }
-          } catch {
-            // Transient error: fall through to bounded exponential backoff retry
-          }
-
-          if (disposed || authExpired) {
+          const refreshStatus = await attemptSessionRefreshDetailed();
+          if (disposed) {
             isRecovering = false;
+            return;
+          }
+          if (refreshStatus === 'unauthorized') {
+            isRecovering = false;
+            window.dispatchEvent(new Event('dd-auth-expired'));
             return;
           }
 
@@ -218,8 +207,6 @@ export default function OrdersTab() {
 
     return () => {
       disposed = true;
-      refreshController?.abort();
-      refreshController = null;
       if (reconnectTimer !== null) {
         window.clearTimeout(reconnectTimer);
         reconnectTimer = null;
@@ -311,8 +298,14 @@ export default function OrdersTab() {
       );
       const result = await res.json().catch(() => ({}));
       if (!res.ok || !result.success) throw new Error(result.error || result.message || 'Gagal melacak paket');
-      const history = result.history || [];
+      const history: TrackingHistory[] = [...(result.history || [])].sort(
+        (a: TrackingHistory, b: TrackingHistory) =>
+          new Date(b.updated_at || 0).getTime() - new Date(a.updated_at || 0).getTime(),
+      );
       setTrackingData(history);
+      window.setTimeout(() => {
+        trackingSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      }, 60);
       const isDelivered = history.some((item: TrackingHistory) =>
         (item.status || '').toLowerCase() === 'delivered'
       );
@@ -334,6 +327,15 @@ export default function OrdersTab() {
           );
         }
         await queryClient.invalidateQueries({ queryKey: ['admin-orders'] });
+      } else if (history.length > 0) {
+        const latest = history[0];
+        toast.add({
+          type: 'info',
+          title: `Status pelacakan: ${latest.status || 'aktif'}`,
+          description: latest.note,
+        });
+      } else {
+        toast.add({ type: 'info', title: 'Belum ada riwayat pergerakan paket.' });
       }
     } catch (error: unknown) {
       toast.add({ type: 'error', title: error instanceof Error ? error.message : 'Gagal melacak paket' });
@@ -350,6 +352,71 @@ export default function OrdersTab() {
   const isOrderCancellable = (status: string) => {
     const s = (status || '').toLowerCase();
     return s === 'draft' || s === 'pending' || s === 'paid' || s === 'lunas' || s === 'settlement' || s === 'cancel_requested';
+  };
+
+  const handleUpdateOrderStatus = async (
+    orderId: string,
+    targetStatus: 'paid' | 'refunded' | 'returned',
+  ) => {
+    if (isUpdatingStatus || isCancelling || isProcessingPickup || isMarkingDelivered) return;
+    const dialogConfig = {
+      paid: {
+        title: 'Tandai Pesanan Lunas?',
+        description: 'Status pesanan akan diubah dari Menunggu (pending) menjadi Dibayar (paid).',
+        confirmLabel: 'Ya, Tandai Lunas',
+        variant: 'default' as const,
+        successMsg: 'Pesanan berhasil ditandai Lunas (Paid).',
+      },
+      refunded: {
+        title: 'Tandai Pesanan Di-refund?',
+        description:
+          'Status pesanan akan diubah menjadi Dana Dikembalikan (refunded), stok & kuota promo dikembalikan otomatis. Pengembalian dana ke pembeli dilakukan manual oleh Owner.',
+        confirmLabel: 'Ya, Tandai Refund',
+        variant: 'danger' as const,
+        successMsg: 'Pesanan berhasil ditandai Di-refund.',
+      },
+      returned: {
+        title: 'Tandai Pesanan Diretur?',
+        description:
+          'Pastikan paket retur telah diterima kembali oleh toko. Status berubah menjadi Diretur (returned) serta stok & kuota promo dikembalikan.',
+        confirmLabel: 'Ya, Tandai Diretur',
+        variant: 'danger' as const,
+        successMsg: 'Pesanan berhasil ditandai Diretur (Returned).',
+      },
+    }[targetStatus];
+
+    const confirmed = await confirm({
+      title: dialogConfig.title,
+      description: dialogConfig.description,
+      confirmLabel: dialogConfig.confirmLabel,
+      variant: dialogConfig.variant,
+    });
+    if (!confirmed) return;
+
+    setIsUpdatingStatus(true);
+    try {
+      const res = await apiFetch(
+        `/admin/orders/${orderId}/status`,
+        {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ status: targetStatus }),
+        },
+        15000,
+      );
+      const result = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(result.error || result.message || 'Gagal mengubah status pesanan');
+      toast.add({ type: 'success', title: dialogConfig.successMsg });
+      setSelectedOrder((prev) =>
+        prev && prev.id === orderId ? { ...prev, status: targetStatus } : prev,
+      );
+      await queryClient.invalidateQueries({ queryKey: ['admin-orders'] });
+    } catch (error: unknown) {
+      await queryClient.invalidateQueries({ queryKey: ['admin-orders'] });
+      toast.add({ type: 'error', title: error instanceof Error ? error.message : 'Gagal mengubah status pesanan' });
+    } finally {
+      setIsUpdatingStatus(false);
+    }
   };
 
   const handleMarkDelivered = async (orderId: string) => {
@@ -953,17 +1020,53 @@ export default function OrdersTab() {
                     Simulasi In Transit
                   </Button>
                 )}
-                {activeOrder.status?.toLowerCase() === 'shipped' && (
+                {!IS_MOCK_PAYMENT && activeOrder.status?.toLowerCase() === 'pending' && (
                   <Button
                     type="button"
-                    onClick={() => handleMarkDelivered(activeOrder.id)}
-                    disabled={isMarkingDelivered}
+                    onClick={() => void handleUpdateOrderStatus(activeOrder.id, 'paid')}
+                    disabled={isUpdatingStatus || isCancelling}
                     variant="outline"
                     className="border-emerald-200 text-emerald-700 hover:bg-emerald-50 gap-2 font-semibold"
                   >
-                    {isMarkingDelivered ? <Loader2 className="w-4 h-4 animate-spin" /> : <CheckCircle2 className="w-4 h-4" />}
-                    Tandai Selesai
+                    {isUpdatingStatus ? <Loader2 className="w-4 h-4 animate-spin" /> : <CreditCard className="w-4 h-4" />}
+                    Tandai Lunas
                   </Button>
+                )}
+                {!IS_MOCK_PAYMENT && isOrderPaid(activeOrder.status) && (
+                  <Button
+                    type="button"
+                    onClick={() => void handleUpdateOrderStatus(activeOrder.id, 'refunded')}
+                    disabled={isUpdatingStatus || isCancelling || isProcessingPickup}
+                    variant="outline"
+                    className="border-purple-200 text-purple-700 hover:bg-purple-50 gap-2 font-semibold"
+                  >
+                    {isUpdatingStatus ? <Loader2 className="w-4 h-4 animate-spin" /> : <CreditCard className="w-4 h-4" />}
+                    Tandai Refund
+                  </Button>
+                )}
+                {activeOrder.status?.toLowerCase() === 'shipped' && (
+                  <>
+                    <Button
+                      type="button"
+                      onClick={() => handleMarkDelivered(activeOrder.id)}
+                      disabled={isMarkingDelivered || isUpdatingStatus}
+                      variant="outline"
+                      className="border-emerald-200 text-emerald-700 hover:bg-emerald-50 gap-2 font-semibold"
+                    >
+                      {isMarkingDelivered ? <Loader2 className="w-4 h-4 animate-spin" /> : <CheckCircle2 className="w-4 h-4" />}
+                      Tandai Selesai
+                    </Button>
+                    <Button
+                      type="button"
+                      onClick={() => void handleUpdateOrderStatus(activeOrder.id, 'returned')}
+                      disabled={isUpdatingStatus || isMarkingDelivered}
+                      variant="outline"
+                      className="border-amber-200 text-amber-700 hover:bg-amber-50 gap-2 font-semibold"
+                    >
+                      {isUpdatingStatus ? <Loader2 className="w-4 h-4 animate-spin" /> : <Truck className="w-4 h-4" />}
+                      Tandai Diretur
+                    </Button>
+                  </>
                 )}
                 {activeOrder.status?.toLowerCase() === 'cancel_requested' && (
                   <Button
@@ -1030,7 +1133,7 @@ export default function OrdersTab() {
               )}
 
               {trackingData && (
-                <div className="border rounded-xl p-4 bg-white animate-in fade-in slide-in-from-top-2">
+                <div ref={trackingSectionRef} className="border rounded-xl p-4 bg-white animate-in fade-in slide-in-from-top-2">
                   <h4 className="text-sm font-bold text-gray-800 mb-4 border-b pb-2">Riwayat Perjalanan Paket</h4>
                   <div className="space-y-4">
                     {trackingData.length === 0 ? (

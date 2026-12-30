@@ -42,10 +42,12 @@ export async function fetchWithTimeout(
   }
 }
 
-let refreshPromise: Promise<boolean> | null = null;
+export type SessionRefreshStatus = 'ok' | 'unauthorized' | 'network_error';
 
-export async function attemptSessionRefresh(): Promise<boolean> {
-  if (typeof window === 'undefined') return false;
+let refreshPromise: Promise<SessionRefreshStatus> | null = null;
+
+export async function attemptSessionRefreshDetailed(): Promise<SessionRefreshStatus> {
+  if (typeof window === 'undefined') return 'unauthorized';
   if (!refreshPromise) {
     refreshPromise = fetchWithTimeout(
       `${API_URL}/auth/refresh`,
@@ -55,13 +57,21 @@ export async function attemptSessionRefresh(): Promise<boolean> {
       },
       10000,
     )
-      .then((res) => res.ok)
-      .catch(() => false)
+      .then((res): SessionRefreshStatus => {
+        if (res.ok) return 'ok';
+        if (res.status === 401 || res.status === 403) return 'unauthorized';
+        return 'network_error';
+      })
+      .catch((): SessionRefreshStatus => 'network_error')
       .finally(() => {
         refreshPromise = null;
       });
   }
   return refreshPromise;
+}
+
+export async function attemptSessionRefresh(): Promise<boolean> {
+  return (await attemptSessionRefreshDetailed()) === 'ok';
 }
 
 const SKIP_REFRESH_PATHS = ['/auth/login', '/auth/register', '/auth/verify-otp', '/auth/refresh'];
@@ -85,11 +95,13 @@ export async function apiFetch(
     typeof window !== 'undefined' &&
     !SKIP_REFRESH_PATHS.some((p) => normalizedPath.includes(p))
   ) {
-    const refreshed = await attemptSessionRefresh();
-    if (refreshed) {
+    const refreshStatus = await attemptSessionRefreshDetailed();
+    if (refreshStatus === 'ok') {
       return fetchWithTimeout(normalizedPath, { credentials: 'include', ...init }, timeoutMs);
     }
-    window.dispatchEvent(new Event('dd-auth-expired'));
+    if (refreshStatus === 'unauthorized') {
+      window.dispatchEvent(new Event('dd-auth-expired'));
+    }
   }
 
   return res;

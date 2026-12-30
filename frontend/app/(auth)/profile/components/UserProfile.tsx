@@ -55,6 +55,13 @@ export default function UserProfile() {
         return;
       }
     }
+    if (editField === 'phone' && trimmed && !/^(\+62|62|0)[0-9]{8,13}$/.test(trimmed)) {
+      toast.add({
+        type: 'error',
+        title: 'Format nomor HP tidak valid (contoh: 08123456789 atau +628123456789)',
+      });
+      return;
+    }
 
     setIsSaving(true);
     try {

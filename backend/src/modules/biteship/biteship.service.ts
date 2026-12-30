@@ -33,7 +33,9 @@ const STATUS_MAP: Record<string, string> = {
   delivered: 'delivered',
   cancelled: 'cancelled',
   rejected: 'cancelled',
-  return_in_transit: 'returned',
+  // Paket sedang dikembalikan ke toko: belum sampai, jadi JANGAN dianggap 'returned'
+  // (yang bersifat terminal + mengembalikan stok). Baru 'returned' yang final.
+  return_in_transit: 'shipped',
   returned: 'returned',
 };
 
@@ -162,6 +164,7 @@ export class BiteshipService {
         destination_address: order.shipping_address,
         destination_postal_code: Number(order.shipping_postal_code) || undefined,
         destination_area_id: order.shipping_area_id || undefined,
+        reference_id: order.invoice_number,
         courier_company: courierCompany,
         courier_type: courierType,
         delivery_type: 'now',
@@ -172,10 +175,10 @@ export class BiteshipService {
             description: 'Kue Kering Homemade DapoerDjawa',
             category: 'food_and_drink',
             value: itemValue,
-            weight: order.total_weight || 500,
-            length: order.total_length || 20,
-            width: order.total_width || 20,
-            height: order.total_height || 15,
+            weight: order.total_weight || 340,
+            length: order.total_length || 19,
+            width: order.total_width || 19,
+            height: order.total_height || 10,
             quantity: 1,
           },
         ],
@@ -239,7 +242,22 @@ export class BiteshipService {
         }
       });
     } catch (err) {
-      await releaseClaim();
+      // Kalau order Biteship sudah terlanjur dibuat, simpan id-nya supaya percobaan
+      // berikutnya tidak membuat pengiriman kedua untuk pesanan yang sama.
+      if (biteshipOrderId!) {
+        await this.prisma.order
+          .updateMany({
+            where: { id: orderId, biteship_order_id: null },
+            data: {
+              biteship_order_id: biteshipOrderId!,
+              tracking_number: trackingNumber! || null,
+              shipment_requested_at: new Date(),
+            },
+          })
+          .catch(() => undefined);
+      } else {
+        await releaseClaim();
+      }
       this.logger.error(`Failed saving shipment ${biteshipOrderId} for order ${orderId}:`, err);
       if (err instanceof ConflictException) throw err;
       throw new InternalServerErrorException('Gagal menyimpan data pengiriman');
@@ -321,7 +339,10 @@ export class BiteshipService {
       if (!res.ok) {
         return { success: false, error: data.error || 'Gagal melacak paket dari Biteship' };
       }
-      return { success: true, history: data.history || [] };
+      const sortedHistory = [...(data.history || [])].sort(
+        (a, b) => new Date(b.updated_at || 0).getTime() - new Date(a.updated_at || 0).getTime(),
+      );
+      return { success: true, history: sortedHistory };
     } catch (err) {
       this.logger.error('Biteship trackPackage error:', err);
       return { success: false, error: 'Layanan pelacakan Biteship sedang tidak tersedia' };
@@ -496,8 +517,52 @@ export class BiteshipService {
       };
     }
 
+    // Penjemputan kurir dibatalkan/ditolak oleh ekspedisi ≠ pesanan dibatalkan oleh pembeli.
+    // Kembalikan ke status 'paid' dan kosongkan data pengiriman agar admin bisa pesan ulang
+    // kurir atau memproses refund tanpa mengunci pesanan di status terminal 'cancelled'.
+    if (rawStatus === 'cancelled' || rawStatus === 'rejected') {
+      if (currentStatus !== 'shipped') {
+        return {
+          success: true,
+          message: `Abaikan pembatalan kurir untuk pesanan berstatus ${currentStatus}`,
+          order_id: order.id,
+          status: currentStatus,
+        };
+      }
+
+      const resetCount = await this.prisma.order.updateMany({
+        where: { id: order.id, status: 'shipped', biteship_order_id: biteshipOrderId },
+        data: {
+          status: 'paid',
+          biteship_order_id: null,
+          tracking_number: null,
+          shipment_requested_at: null,
+        },
+      });
+
+      if (resetCount.count > 0) {
+        this.eventsService.emitOrderUpdate(order.id, order.user_id, 'paid');
+        return {
+          success: true,
+          order_id: order.id,
+          status: 'paid',
+          message: 'Pengiriman dibatalkan oleh kurir; pesanan dikembalikan ke status paid.',
+        };
+      }
+
+      const latest = await this.prisma.order.findUnique({
+        where: { id: order.id },
+        select: { status: true },
+      });
+      return {
+        success: true,
+        order_id: order.id,
+        status: (latest?.status || currentStatus).trim().toLowerCase(),
+      };
+    }
+
     const shouldRestore =
-      (mappedStatus === 'cancelled' || mappedStatus === 'returned') &&
+      mappedStatus === 'returned' &&
       currentStatus !== mappedStatus;
 
     const excludedStatuses: string[] = [...BITESHIP_TERMINAL_STATUSES];

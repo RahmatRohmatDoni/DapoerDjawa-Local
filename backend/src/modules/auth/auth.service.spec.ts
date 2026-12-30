@@ -564,13 +564,15 @@ describe('AuthService', () => {
       ).rejects.toThrow(BadRequestException);
     });
 
-    it('verifies and accepts valid admin invite atomically, revoking prior sessions and blocking double-accept', async () => {
+    it('verifies and accepts valid admin invite atomically, revoking prior sessions and blocking double-accept or active admin overwrite', async () => {
       const rawToken = 'b'.repeat(32);
       const adminUser = {
         ...baseUser,
         id_user: 'admin-2',
         email: 'newadmin@gmail.com',
         role: 'admin',
+        email_verified_at: null,
+        password_hash: null,
       };
       prisma.adminInvite.findUnique.mockResolvedValue({
         id: 'inv-1',
@@ -586,7 +588,7 @@ describe('AuthService', () => {
       prisma.adminInvite.updateMany.mockResolvedValueOnce({ count: 1 });
       prisma.user.findUnique.mockResolvedValueOnce(adminUser);
       prisma.authSession.updateMany.mockResolvedValueOnce({ count: 1 });
-      prisma.user.update.mockResolvedValueOnce(adminUser);
+      prisma.user.update.mockResolvedValueOnce({ ...adminUser, email_verified_at: new Date() });
       prisma.authSession.create.mockResolvedValueOnce({ id: 'sess-3' });
 
       const accepted = await service.acceptInvite({ token: rawToken, password: 'adminpassword123' });
@@ -597,6 +599,18 @@ describe('AuthService', () => {
         data: { revoked_at: expect.any(Date) },
       });
       expect(eventsService.disconnectUser).toHaveBeenCalledWith('admin-2');
+
+      // Already-verified admin with password cannot be overwritten by stale invite
+      prisma.adminInvite.findUnique.mockResolvedValueOnce({
+        id: 'inv-stale',
+        user_id: 'admin-2',
+        accepted_at: null,
+        expires_at: new Date(Date.now() + 60_000),
+        user: { ...adminUser, email_verified_at: new Date(), password_hash: 'existing-hash' },
+      });
+      await expect(
+        service.acceptInvite({ token: rawToken, password: 'attackerpassword123' }),
+      ).rejects.toThrow(ForbiddenException);
 
       // Double-accept race fails cleanly
       prisma.adminInvite.updateMany.mockResolvedValueOnce({ count: 0 });

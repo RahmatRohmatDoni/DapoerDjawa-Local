@@ -146,7 +146,7 @@ describe('HttpExceptionFilter', () => {
 
     expect(mockStatus).toHaveBeenCalledWith(503);
     expect(mockJson).toHaveBeenCalledWith({
-      error: 'Database lokal tidak dapat dijangkau. Pastikan PostgreSQL aktif.',
+      error: 'Database lokal SQLite tidak dapat diakses. Pastikan migrasi Prisma sudah dijalankan.',
     });
   });
 

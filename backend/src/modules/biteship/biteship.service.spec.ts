@@ -139,18 +139,21 @@ describe('BiteshipService', () => {
       await expect(service.createOrder('order-1', admin)).rejects.toThrow(ConflictException);
     });
 
-    it('releases shipment_requested_at claim when DB save transaction fails', async () => {
+    it('persists the created Biteship order id instead of releasing the claim when DB save transaction fails', async () => {
       const { service, prisma } = await createService('mock');
       prisma.order.findUnique.mockResolvedValueOnce(paidOrder);
       prisma.order.updateMany
         .mockResolvedValueOnce({ count: 1 }) // claim succeeds
         .mockRejectedValueOnce(new Error('DB transient error')) // save inside tx fails
-        .mockResolvedValueOnce({ count: 1 }); // releaseClaim
+        .mockResolvedValueOnce({ count: 1 }); // persist external id
 
       await expect(service.createOrder('order-1', admin)).rejects.toThrow(InternalServerErrorException);
       expect(prisma.order.updateMany).toHaveBeenLastCalledWith({
         where: { id: 'order-1', biteship_order_id: null },
-        data: { shipment_requested_at: null },
+        data: expect.objectContaining({
+          biteship_order_id: expect.stringMatching(/^MOCK-BS-/),
+          shipment_requested_at: expect.any(Date),
+        }),
       });
     });
   });
@@ -332,6 +335,33 @@ describe('BiteshipService', () => {
       );
       expect(ok).toEqual({ success: true });
       expect(biteshipService.handleWebhook).toHaveBeenCalled();
+
+      // Static secret header also accepted
+      const okStatic = await controller.handleWebhook(
+        { order_id: 'BS-1', status: 'delivered' },
+        { headers: { 'x-biteship-signature': secret }, rawBody } as never,
+      );
+      expect(okStatic).toEqual({ success: true });
+
+      // Live biteship mode without x-biteship-signature falls back to verifyWebhookViaApi
+      const liveConfigService = {
+        get: jest.fn((key: string, fallback?: string) => {
+          if (key === 'BITESHIP_WEBHOOK_SECRET') return secret;
+          if (key === 'SHIPPING_PROVIDER') return 'biteship';
+          return fallback;
+        }),
+      };
+      biteshipService.verifyWebhookViaApi.mockResolvedValueOnce({ status: 'delivered', waybill_id: 'JNE123' });
+      const liveController = new BiteshipController(
+        biteshipService as unknown as BiteshipService,
+        liveConfigService as unknown as ConfigService,
+      );
+      const okLive = await liveController.handleWebhook(
+        { order_id: 'BS-1', status: 'delivered' },
+        { headers: {}, rawBody } as never,
+      );
+      expect(okLive).toEqual({ success: true });
+      expect(biteshipService.verifyWebhookViaApi).toHaveBeenCalledWith('BS-1');
     });
   });
 });

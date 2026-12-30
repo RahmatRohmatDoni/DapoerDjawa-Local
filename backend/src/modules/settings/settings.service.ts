@@ -69,7 +69,7 @@ export class SettingsService {
           title: dto.title,
           subtitle: dto.subtitle?.trim() || null,
           promo_code: dto.promo_code?.trim().toUpperCase() || null,
-          cta_text: dto.cta_text?.trim() || null,
+          cta_text: dto.cta_text?.trim() || 'Belanja Sekarang',
           image_url: dto.image_url,
           link_url: dto.link_url?.trim() || null,
           is_active: dto.is_active ?? true,

@@ -45,6 +45,7 @@ type AdminApiResult = {
   message?: string;
   promoted?: boolean;
   created?: boolean;
+  resent?: boolean;
   inviteUrl?: string;
 };
 
@@ -369,6 +370,10 @@ export default function SettingsTab() {
       toast.add({ type: 'error', title: 'Kode promo wajib diisi.' });
       return;
     }
+    if (code.length < 3) {
+      toast.add({ type: 'error', title: 'Kode promo minimal 3 karakter.' });
+      return;
+    }
 
     const discountValue = Number(promoForm.discount_value);
     if (!Number.isFinite(discountValue) || discountValue <= 0) {
@@ -561,23 +566,33 @@ export default function SettingsTab() {
         });
         return;
       }
-      if (result?.promoted) {
-        toast.add({ type: 'success', title: 'User berhasil diubah menjadi admin.' });
-      } else if (result?.created) {
-        if (result.inviteUrl && typeof navigator !== 'undefined' && navigator.clipboard) {
+      if (result?.inviteUrl) {
+        const title = result?.promoted
+          ? 'User dipromosikan ke admin! Link aktivasi disalin ke clipboard.'
+          : result?.resent
+            ? 'Undangan admin dikirim ulang! Link disalin ke clipboard.'
+            : 'Admin berhasil diundang! Link undangan disalin ke clipboard.';
+        const fallbackTitle = result?.promoted
+          ? 'User dipromosikan ke admin. Link aktivasi telah dikirim.'
+          : result?.resent
+            ? 'Undangan admin berhasil dikirim ulang (cek Mailpit / log backend).'
+            : 'Admin berhasil dibuat. Link undangan telah dikirim (cek Mailpit / log backend).';
+        if (typeof navigator !== 'undefined' && navigator.clipboard) {
           navigator.clipboard.writeText(result.inviteUrl).catch(() => {});
           toast.add({
             type: 'success',
-            title: 'Admin berhasil diundang! Link undangan disalin ke clipboard.',
+            title,
             description: result.inviteUrl,
           });
         } else {
           toast.add({
             type: 'success',
-            title: 'Admin berhasil dibuat. Link undangan telah dikirim (cek Mailpit / log backend).',
+            title: fallbackTitle,
             description: result.inviteUrl,
           });
         }
+      } else if (result?.promoted) {
+        toast.add({ type: 'success', title: 'User berhasil diubah menjadi admin.' });
       } else {
         toast.add({ type: 'success', title: result?.message || 'Admin berhasil diproses.' });
       }

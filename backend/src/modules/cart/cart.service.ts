@@ -66,10 +66,6 @@ export class CartService {
             throw new BadRequestException('Stok produk sedang habis');
           }
 
-          if (typeof tx.$executeRaw === 'function') {
-            await tx.$executeRaw`SELECT id FROM cart_items WHERE user_id = ${userId}::uuid AND variant_id = ${dto.variant_id}::uuid FOR UPDATE`;
-          }
-
           const existing = await tx.cartItem.findUnique({
             where: { user_id_variant_id: { user_id: userId, variant_id: dto.variant_id } },
           });
@@ -123,7 +119,7 @@ export class CartService {
     if (!existing) {
       throw new NotFoundException('Item keranjang tidak ditemukan');
     }
-    if (dto.qty > existing.produk_varian.stok) {
+    if (dto.qty > existing.produk_varian.stok && dto.qty >= existing.qty) {
       throw new BadRequestException(`Stok tidak mencukupi. Tersisa ${existing.produk_varian.stok} toples.`);
     }
 

@@ -1,0 +1,2966 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL"
+                  xmlns:bpmndi="http://www.omg.org/spec/BPMN/20100524/DI"
+                  xmlns:dc="http://www.omg.org/spec/DD/20100524/DC"
+                  xmlns:di="http://www.omg.org/spec/DD/20100524/DI"
+                  xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                  xmlns:modeler="http://camunda.org/schema/modeler/1.0"
+                  id="Definitions_DapoerDjawa"
+                  targetNamespace="http://dapoerdjawa.local/bpmn"
+                  exporter="Camunda Modeler"
+                  exporterVersion="5.31.0"
+                  modeler:executionPlatform="Camunda Platform"
+                  modeler:executionPlatformVersion="7.22.0">
+  <bpmn:collaboration id="Collaboration_DapoerDjawa">
+    <bpmn:participant id="Participant_ProsesPemesanan" name="6.1 Proses Pemesanan" processRef="Process_ProsesPemesanan" />
+    <bpmn:participant id="Participant_ProsesPembayaran" name="6.2 Proses Pembayaran" processRef="Process_ProsesPembayaran" />
+    <bpmn:participant id="Participant_ProsesPengiriman" name="6.3 Proses Pengiriman" processRef="Process_ProsesPengiriman" />
+    <bpmn:participant id="Participant_ProsesFpGrowth" name="6.4 Proses Analisis FP-Growth" processRef="Process_ProsesFpGrowth" />
+    <bpmn:participant id="Participant_ProsesManajemenProduk" name="6.5 Proses Manajemen Produk" processRef="Process_ProsesManajemenProduk" />
+    <bpmn:participant id="Participant_ProsesRegistrasiAutentikasi" name="6.6 Proses Registrasi dan Autentikasi" processRef="Process_ProsesRegistrasiAutentikasi" />
+    <bpmn:participant id="Participant_ProsesUlasanRating" name="6.7 Proses Ulasan dan Rating" processRef="Process_ProsesUlasanRating" />
+    <bpmn:participant id="Participant_ProsesPembatalanRefund" name="6.8 Proses Pembatalan dan Refund" processRef="Process_ProsesPembatalanRefund" />
+    <bpmn:participant id="Participant_ProsesManajemenPromoBanner" name="6.9 Proses Manajemen Promo dan Banner" processRef="Process_ProsesManajemenPromoBanner" />
+    <bpmn:participant id="Participant_ProsesManajemenAdminAudit" name="6.10 Proses Manajemen Admin dan Audit Log" processRef="Process_ProsesManajemenAdminAudit" />
+  </bpmn:collaboration>
+  <bpmn:process id="Process_ProsesPemesanan" name="6.1 Proses Pemesanan" isExecutable="false">
+    <bpmn:laneSet id="LaneSet_ProsesPemesanan">
+      <bpmn:lane id="Lane_ProsesPemesanan_1" name="Pembeli">
+        <bpmn:flowNodeRef>ProsesPemesanan_n1</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>ProsesPemesanan_n2</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>ProsesPemesanan_n6</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>ProsesPemesanan_n7</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>ProsesPemesanan_n8</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>ProsesPemesanan_n10</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>ProsesPemesanan_n14</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>ProsesPemesanan_n16</bpmn:flowNodeRef>
+      </bpmn:lane>
+      <bpmn:lane id="Lane_ProsesPemesanan_2" name="Sistem">
+        <bpmn:flowNodeRef>ProsesPemesanan_n3</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>ProsesPemesanan_n4</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>ProsesPemesanan_n5</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>ProsesPemesanan_n9</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>ProsesPemesanan_n11</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>ProsesPemesanan_n12</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>ProsesPemesanan_n13</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>ProsesPemesanan_n15</bpmn:flowNodeRef>
+      </bpmn:lane>
+    </bpmn:laneSet>
+    <bpmn:startEvent id="ProsesPemesanan_n1" name="Buka halaman produk">
+      <bpmn:outgoing>Flow_ProsesPemesanan_1</bpmn:outgoing>
+    </bpmn:startEvent>
+    <bpmn:userTask id="ProsesPemesanan_n2" name="Pilih varian (300gr/500gr) &amp; jumlah (qty)">
+      <bpmn:incoming>Flow_ProsesPemesanan_1</bpmn:incoming>
+      <bpmn:incoming>Flow_ProsesPemesanan_4</bpmn:incoming>
+      <bpmn:outgoing>Flow_ProsesPemesanan_2</bpmn:outgoing>
+    </bpmn:userTask>
+    <bpmn:exclusiveGateway id="ProsesPemesanan_n3" name="Qty 1-999 &amp; &lt;= stok?">
+      <bpmn:incoming>Flow_ProsesPemesanan_2</bpmn:incoming>
+      <bpmn:outgoing>Flow_ProsesPemesanan_3</bpmn:outgoing>
+      <bpmn:outgoing>Flow_ProsesPemesanan_5</bpmn:outgoing>
+    </bpmn:exclusiveGateway>
+    <bpmn:serviceTask id="ProsesPemesanan_n4" name="Tolak: pesan stok tidak cukup / batas qty">
+      <bpmn:incoming>Flow_ProsesPemesanan_3</bpmn:incoming>
+      <bpmn:outgoing>Flow_ProsesPemesanan_4</bpmn:outgoing>
+    </bpmn:serviceTask>
+    <bpmn:serviceTask id="ProsesPemesanan_n5" name="Simpan / tambah item ke keranjang">
+      <bpmn:incoming>Flow_ProsesPemesanan_5</bpmn:incoming>
+      <bpmn:outgoing>Flow_ProsesPemesanan_6</bpmn:outgoing>
+    </bpmn:serviceTask>
+    <bpmn:exclusiveGateway id="ProsesPemesanan_n6" name="Ingin checkout?">
+      <bpmn:incoming>Flow_ProsesPemesanan_6</bpmn:incoming>
+      <bpmn:outgoing>Flow_ProsesPemesanan_7</bpmn:outgoing>
+      <bpmn:outgoing>Flow_ProsesPemesanan_8</bpmn:outgoing>
+    </bpmn:exclusiveGateway>
+    <bpmn:endEvent id="ProsesPemesanan_n7" name="Lanjut belanja">
+      <bpmn:incoming>Flow_ProsesPemesanan_7</bpmn:incoming>
+    </bpmn:endEvent>
+    <bpmn:userTask id="ProsesPemesanan_n8" name="Buka keranjang; opsional isi kode promo">
+      <bpmn:incoming>Flow_ProsesPemesanan_8</bpmn:incoming>
+      <bpmn:outgoing>Flow_ProsesPemesanan_9</bpmn:outgoing>
+    </bpmn:userTask>
+    <bpmn:serviceTask id="ProsesPemesanan_n9" name="Validasi promo (aktif, periode, kuota, min belanja)">
+      <bpmn:incoming>Flow_ProsesPemesanan_9</bpmn:incoming>
+      <bpmn:outgoing>Flow_ProsesPemesanan_10</bpmn:outgoing>
+    </bpmn:serviceTask>
+    <bpmn:userTask id="ProsesPemesanan_n10" name="Klik &quot;Buat Pesanan&quot;">
+      <bpmn:incoming>Flow_ProsesPemesanan_10</bpmn:incoming>
+      <bpmn:outgoing>Flow_ProsesPemesanan_11</bpmn:outgoing>
+    </bpmn:userTask>
+    <bpmn:serviceTask id="ProsesPemesanan_n11" name="Cek keranjang; cadangkan stok &amp; klaim kuota promo atomik">
+      <bpmn:documentation>Dalam satu transaksi: ambil item keranjang, tolak jika kosong, kurangi stok secara atomik, klaim 1 kuota promo jika dipakai. Jika 1 item gagal, semua dibatalkan.</bpmn:documentation>
+      <bpmn:incoming>Flow_ProsesPemesanan_11</bpmn:incoming>
+      <bpmn:outgoing>Flow_ProsesPemesanan_12</bpmn:outgoing>
+    </bpmn:serviceTask>
+    <bpmn:exclusiveGateway id="ProsesPemesanan_n12" name="Stok &amp; promo berhasil?">
+      <bpmn:incoming>Flow_ProsesPemesanan_12</bpmn:incoming>
+      <bpmn:outgoing>Flow_ProsesPemesanan_13</bpmn:outgoing>
+      <bpmn:outgoing>Flow_ProsesPemesanan_15</bpmn:outgoing>
+    </bpmn:exclusiveGateway>
+    <bpmn:serviceTask id="ProsesPemesanan_n13" name="Batalkan semua perubahan; tolak pesanan">
+      <bpmn:incoming>Flow_ProsesPemesanan_13</bpmn:incoming>
+      <bpmn:outgoing>Flow_ProsesPemesanan_14</bpmn:outgoing>
+    </bpmn:serviceTask>
+    <bpmn:endEvent id="ProsesPemesanan_n14" name="Pesanan ditolak">
+      <bpmn:incoming>Flow_ProsesPemesanan_14</bpmn:incoming>
+    </bpmn:endEvent>
+    <bpmn:serviceTask id="ProsesPemesanan_n15" name="Buat INV unik; simpan draft + item; hapus keranjang">
+      <bpmn:documentation>Format invoice: INV-{waktu}-{8 karakter heksadesimal}. Draft kedaluwarsa otomatis setelah 30 menit (dicek tiap 5 menit, maks 50 per putaran).</bpmn:documentation>
+      <bpmn:incoming>Flow_ProsesPemesanan_15</bpmn:incoming>
+      <bpmn:outgoing>Flow_ProsesPemesanan_16</bpmn:outgoing>
+    </bpmn:serviceTask>
+    <bpmn:endEvent id="ProsesPemesanan_n16" name="Pesanan draft dibuat">
+      <bpmn:incoming>Flow_ProsesPemesanan_16</bpmn:incoming>
+    </bpmn:endEvent>
+    <bpmn:sequenceFlow id="Flow_ProsesPemesanan_1" sourceRef="ProsesPemesanan_n1" targetRef="ProsesPemesanan_n2" />
+    <bpmn:sequenceFlow id="Flow_ProsesPemesanan_2" sourceRef="ProsesPemesanan_n2" targetRef="ProsesPemesanan_n3" />
+    <bpmn:sequenceFlow id="Flow_ProsesPemesanan_3" name="Tidak" sourceRef="ProsesPemesanan_n3" targetRef="ProsesPemesanan_n4">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">Tidak</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="Flow_ProsesPemesanan_4" name="Ubah jumlah" sourceRef="ProsesPemesanan_n4" targetRef="ProsesPemesanan_n2" />
+    <bpmn:sequenceFlow id="Flow_ProsesPemesanan_5" name="Ya" sourceRef="ProsesPemesanan_n3" targetRef="ProsesPemesanan_n5">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">Ya</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="Flow_ProsesPemesanan_6" sourceRef="ProsesPemesanan_n5" targetRef="ProsesPemesanan_n6" />
+    <bpmn:sequenceFlow id="Flow_ProsesPemesanan_7" name="Tidak" sourceRef="ProsesPemesanan_n6" targetRef="ProsesPemesanan_n7">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">Tidak</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="Flow_ProsesPemesanan_8" name="Ya" sourceRef="ProsesPemesanan_n6" targetRef="ProsesPemesanan_n8">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">Ya</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="Flow_ProsesPemesanan_9" sourceRef="ProsesPemesanan_n8" targetRef="ProsesPemesanan_n9" />
+    <bpmn:sequenceFlow id="Flow_ProsesPemesanan_10" sourceRef="ProsesPemesanan_n9" targetRef="ProsesPemesanan_n10" />
+    <bpmn:sequenceFlow id="Flow_ProsesPemesanan_11" sourceRef="ProsesPemesanan_n10" targetRef="ProsesPemesanan_n11" />
+    <bpmn:sequenceFlow id="Flow_ProsesPemesanan_12" sourceRef="ProsesPemesanan_n11" targetRef="ProsesPemesanan_n12" />
+    <bpmn:sequenceFlow id="Flow_ProsesPemesanan_13" name="Tidak" sourceRef="ProsesPemesanan_n12" targetRef="ProsesPemesanan_n13">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">Tidak</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="Flow_ProsesPemesanan_14" sourceRef="ProsesPemesanan_n13" targetRef="ProsesPemesanan_n14" />
+    <bpmn:sequenceFlow id="Flow_ProsesPemesanan_15" name="Ya" sourceRef="ProsesPemesanan_n12" targetRef="ProsesPemesanan_n15">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">Ya</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="Flow_ProsesPemesanan_16" sourceRef="ProsesPemesanan_n15" targetRef="ProsesPemesanan_n16" />
+  </bpmn:process>
+  <bpmn:process id="Process_ProsesPembayaran" name="6.2 Proses Pembayaran" isExecutable="false">
+    <bpmn:laneSet id="LaneSet_ProsesPembayaran">
+      <bpmn:lane id="Lane_ProsesPembayaran_1" name="Pembeli">
+        <bpmn:flowNodeRef>ProsesPembayaran_n1</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>ProsesPembayaran_n2</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>ProsesPembayaran_n6</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>ProsesPembayaran_n13</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>ProsesPembayaran_n15</bpmn:flowNodeRef>
+      </bpmn:lane>
+      <bpmn:lane id="Lane_ProsesPembayaran_2" name="Sistem">
+        <bpmn:flowNodeRef>ProsesPembayaran_n3</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>ProsesPembayaran_n4</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>ProsesPembayaran_n5</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>ProsesPembayaran_n7</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>ProsesPembayaran_n9</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>ProsesPembayaran_n10</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>ProsesPembayaran_n11</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>ProsesPembayaran_n12</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>ProsesPembayaran_n14</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>ProsesPembayaran_n16</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>ProsesPembayaran_n17</bpmn:flowNodeRef>
+      </bpmn:lane>
+      <bpmn:lane id="Lane_ProsesPembayaran_3" name="Midtrans">
+        <bpmn:flowNodeRef>ProsesPembayaran_n8</bpmn:flowNodeRef>
+      </bpmn:lane>
+    </bpmn:laneSet>
+    <bpmn:startEvent id="ProsesPembayaran_n1" name="Buka pembayaran (draft/pending)">
+      <bpmn:outgoing>Flow_ProsesPembayaran_1</bpmn:outgoing>
+    </bpmn:startEvent>
+    <bpmn:userTask id="ProsesPembayaran_n2" name="Pilih alamat &amp; kurir (tarif Biteship), klik Bayar">
+      <bpmn:incoming>Flow_ProsesPembayaran_1</bpmn:incoming>
+      <bpmn:outgoing>Flow_ProsesPembayaran_2</bpmn:outgoing>
+    </bpmn:userTask>
+    <bpmn:serviceTask id="ProsesPembayaran_n3" name="Finalisasi: hitung berat/dimensi &amp; cek tarif (toleransi Rp1)">
+      <bpmn:documentation>Hitung berat (varian + kardus 100g + bubble 30g/toples) &amp; dimensi (maks 2 lapis, gap 1cm, padding 4cm). Cek ulang tarif resmi Biteship (toleransi &lt;= Rp1). Total akhir = max(0, subtotal - diskon + ongkir).</bpmn:documentation>
+      <bpmn:incoming>Flow_ProsesPembayaran_2</bpmn:incoming>
+      <bpmn:outgoing>Flow_ProsesPembayaran_3</bpmn:outgoing>
+    </bpmn:serviceTask>
+    <bpmn:exclusiveGateway id="ProsesPembayaran_n4" name="Total akhir = Rp0?">
+      <bpmn:incoming>Flow_ProsesPembayaran_3</bpmn:incoming>
+      <bpmn:outgoing>Flow_ProsesPembayaran_4</bpmn:outgoing>
+      <bpmn:outgoing>Flow_ProsesPembayaran_6</bpmn:outgoing>
+    </bpmn:exclusiveGateway>
+    <bpmn:serviceTask id="ProsesPembayaran_n5" name="Status paid; metode &quot;Promo (Gratis)&quot;">
+      <bpmn:incoming>Flow_ProsesPembayaran_4</bpmn:incoming>
+      <bpmn:outgoing>Flow_ProsesPembayaran_5</bpmn:outgoing>
+    </bpmn:serviceTask>
+    <bpmn:endEvent id="ProsesPembayaran_n6" name="Pesanan paid (gratis)">
+      <bpmn:incoming>Flow_ProsesPembayaran_5</bpmn:incoming>
+    </bpmn:endEvent>
+    <bpmn:serviceTask id="ProsesPembayaran_n7" name="Status pending; minta token Midtrans Snap">
+      <bpmn:documentation>Bila sebelumnya pending dengan total berbeda, transaksi Midtrans lama wajib dibatalkan terlebih dahulu.</bpmn:documentation>
+      <bpmn:incoming>Flow_ProsesPembayaran_6</bpmn:incoming>
+      <bpmn:outgoing>Flow_ProsesPembayaran_7</bpmn:outgoing>
+    </bpmn:serviceTask>
+    <bpmn:serviceTask id="ProsesPembayaran_n8" name="Popup Midtrans Snap: pilih metode &amp; selesaikan bayar">
+      <bpmn:incoming>Flow_ProsesPembayaran_7</bpmn:incoming>
+      <bpmn:outgoing>Flow_ProsesPembayaran_8</bpmn:outgoing>
+    </bpmn:serviceTask>
+    <bpmn:exclusiveGateway id="ProsesPembayaran_n9" name="SHA-512 valid &amp; nominal cocok?">
+      <bpmn:incoming>Flow_ProsesPembayaran_8</bpmn:incoming>
+      <bpmn:outgoing>Flow_ProsesPembayaran_9</bpmn:outgoing>
+      <bpmn:outgoing>Flow_ProsesPembayaran_10</bpmn:outgoing>
+    </bpmn:exclusiveGateway>
+    <bpmn:endEvent id="ProsesPembayaran_n10" name="Notifikasi ditolak / diabaikan">
+      <bpmn:incoming>Flow_ProsesPembayaran_9</bpmn:incoming>
+    </bpmn:endEvent>
+    <bpmn:exclusiveGateway id="ProsesPembayaran_n11" name="Status transaksi?">
+      <bpmn:incoming>Flow_ProsesPembayaran_10</bpmn:incoming>
+      <bpmn:outgoing>Flow_ProsesPembayaran_11</bpmn:outgoing>
+      <bpmn:outgoing>Flow_ProsesPembayaran_13</bpmn:outgoing>
+      <bpmn:outgoing>Flow_ProsesPembayaran_15</bpmn:outgoing>
+    </bpmn:exclusiveGateway>
+    <bpmn:serviceTask id="ProsesPembayaran_n12" name="Status paid; catat metode bayar (VA / Mandiri Bill / dll)">
+      <bpmn:documentation>bank_transfer + VA bank -&gt; &quot;{BANK} Virtual Account&quot;; echannel -&gt; &quot;Mandiri Bill Payment&quot;. Stok tidak dikurangi lagi karena sudah dicadangkan saat checkout.</bpmn:documentation>
+      <bpmn:incoming>Flow_ProsesPembayaran_11</bpmn:incoming>
+      <bpmn:outgoing>Flow_ProsesPembayaran_12</bpmn:outgoing>
+    </bpmn:serviceTask>
+    <bpmn:endEvent id="ProsesPembayaran_n13" name="Pesanan dibayar (paid)">
+      <bpmn:incoming>Flow_ProsesPembayaran_12</bpmn:incoming>
+    </bpmn:endEvent>
+    <bpmn:serviceTask id="ProsesPembayaran_n14" name="Status cancelled; pulihkan stok &amp; kuota promo">
+      <bpmn:incoming>Flow_ProsesPembayaran_13</bpmn:incoming>
+      <bpmn:outgoing>Flow_ProsesPembayaran_14</bpmn:outgoing>
+    </bpmn:serviceTask>
+    <bpmn:endEvent id="ProsesPembayaran_n15" name="Pesanan dibatalkan (cancelled)">
+      <bpmn:incoming>Flow_ProsesPembayaran_14</bpmn:incoming>
+    </bpmn:endEvent>
+    <bpmn:serviceTask id="ProsesPembayaran_n16" name="Status refunded; pulihkan stok jika paid/cancel_req">
+      <bpmn:documentation>partial_refund &amp; partial_chargeback hanya dicatat tanpa mengubah status/stok. Refund dari delivered tidak mengembalikan stok.</bpmn:documentation>
+      <bpmn:incoming>Flow_ProsesPembayaran_15</bpmn:incoming>
+      <bpmn:outgoing>Flow_ProsesPembayaran_16</bpmn:outgoing>
+    </bpmn:serviceTask>
+    <bpmn:endEvent id="ProsesPembayaran_n17" name="Pesanan direfund (refunded)">
+      <bpmn:incoming>Flow_ProsesPembayaran_16</bpmn:incoming>
+    </bpmn:endEvent>
+    <bpmn:sequenceFlow id="Flow_ProsesPembayaran_1" sourceRef="ProsesPembayaran_n1" targetRef="ProsesPembayaran_n2" />
+    <bpmn:sequenceFlow id="Flow_ProsesPembayaran_2" sourceRef="ProsesPembayaran_n2" targetRef="ProsesPembayaran_n3" />
+    <bpmn:sequenceFlow id="Flow_ProsesPembayaran_3" sourceRef="ProsesPembayaran_n3" targetRef="ProsesPembayaran_n4" />
+    <bpmn:sequenceFlow id="Flow_ProsesPembayaran_4" name="Ya" sourceRef="ProsesPembayaran_n4" targetRef="ProsesPembayaran_n5">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">Ya</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="Flow_ProsesPembayaran_5" sourceRef="ProsesPembayaran_n5" targetRef="ProsesPembayaran_n6" />
+    <bpmn:sequenceFlow id="Flow_ProsesPembayaran_6" name="Tidak" sourceRef="ProsesPembayaran_n4" targetRef="ProsesPembayaran_n7">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">Tidak</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="Flow_ProsesPembayaran_7" sourceRef="ProsesPembayaran_n7" targetRef="ProsesPembayaran_n8" />
+    <bpmn:sequenceFlow id="Flow_ProsesPembayaran_8" sourceRef="ProsesPembayaran_n8" targetRef="ProsesPembayaran_n9" />
+    <bpmn:sequenceFlow id="Flow_ProsesPembayaran_9" name="Tidak" sourceRef="ProsesPembayaran_n9" targetRef="ProsesPembayaran_n10">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">Tidak</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="Flow_ProsesPembayaran_10" name="Ya" sourceRef="ProsesPembayaran_n9" targetRef="ProsesPembayaran_n11">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">Ya</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="Flow_ProsesPembayaran_11" name="settlement / capture" sourceRef="ProsesPembayaran_n11" targetRef="ProsesPembayaran_n12">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">settlement / capture</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="Flow_ProsesPembayaran_12" sourceRef="ProsesPembayaran_n12" targetRef="ProsesPembayaran_n13" />
+    <bpmn:sequenceFlow id="Flow_ProsesPembayaran_13" name="expire / cancel / deny" sourceRef="ProsesPembayaran_n11" targetRef="ProsesPembayaran_n14">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">expire / cancel / deny</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="Flow_ProsesPembayaran_14" sourceRef="ProsesPembayaran_n14" targetRef="ProsesPembayaran_n15" />
+    <bpmn:sequenceFlow id="Flow_ProsesPembayaran_15" name="refund / chargeback" sourceRef="ProsesPembayaran_n11" targetRef="ProsesPembayaran_n16">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">refund / chargeback</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="Flow_ProsesPembayaran_16" sourceRef="ProsesPembayaran_n16" targetRef="ProsesPembayaran_n17" />
+  </bpmn:process>
+  <bpmn:process id="Process_ProsesPengiriman" name="6.3 Proses Pengiriman" isExecutable="false">
+    <bpmn:laneSet id="LaneSet_ProsesPengiriman">
+      <bpmn:lane id="Lane_ProsesPengiriman_1" name="Admin/Owner">
+        <bpmn:flowNodeRef>ProsesPengiriman_n1</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>ProsesPengiriman_n4</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>ProsesPengiriman_n9</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>ProsesPengiriman_n12</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>ProsesPengiriman_n18</bpmn:flowNodeRef>
+      </bpmn:lane>
+      <bpmn:lane id="Lane_ProsesPengiriman_2" name="Sistem">
+        <bpmn:flowNodeRef>ProsesPengiriman_n2</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>ProsesPengiriman_n3</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>ProsesPengiriman_n5</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>ProsesPengiriman_n8</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>ProsesPengiriman_n10</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>ProsesPengiriman_n11</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>ProsesPengiriman_n13</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>ProsesPengiriman_n14</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>ProsesPengiriman_n15</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>ProsesPengiriman_n16</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>ProsesPengiriman_n17</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>ProsesPengiriman_n19</bpmn:flowNodeRef>
+      </bpmn:lane>
+      <bpmn:lane id="Lane_ProsesPengiriman_3" name="Biteship">
+        <bpmn:flowNodeRef>ProsesPengiriman_n6</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>ProsesPengiriman_n7</bpmn:flowNodeRef>
+      </bpmn:lane>
+    </bpmn:laneSet>
+    <bpmn:startEvent id="ProsesPengiriman_n1" name="Pesanan paid; klik &quot;Atur Pengiriman&quot;">
+      <bpmn:outgoing>Flow_ProsesPengiriman_1</bpmn:outgoing>
+    </bpmn:startEvent>
+    <bpmn:serviceTask id="ProsesPengiriman_n2" name="Validasi: paid, belum dikirim, data &amp; kurir valid">
+      <bpmn:incoming>Flow_ProsesPengiriman_1</bpmn:incoming>
+      <bpmn:outgoing>Flow_ProsesPengiriman_2</bpmn:outgoing>
+    </bpmn:serviceTask>
+    <bpmn:exclusiveGateway id="ProsesPengiriman_n3" name="Layak dikirim?">
+      <bpmn:incoming>Flow_ProsesPengiriman_2</bpmn:incoming>
+      <bpmn:outgoing>Flow_ProsesPengiriman_3</bpmn:outgoing>
+      <bpmn:outgoing>Flow_ProsesPengiriman_4</bpmn:outgoing>
+    </bpmn:exclusiveGateway>
+    <bpmn:endEvent id="ProsesPengiriman_n4" name="Ditolak (pesan galat)">
+      <bpmn:incoming>Flow_ProsesPengiriman_3</bpmn:incoming>
+    </bpmn:endEvent>
+    <bpmn:serviceTask id="ProsesPengiriman_n5" name="Kunci pengiriman (anti-ganda 5 menit) &amp; kirim data">
+      <bpmn:documentation>Kunci anti-ganda 5 menit mencegah dua admin membuat pengiriman ganda. Kirim data asal Balikpapan, tujuan, kurir, invoice, berat &amp; dimensi paket (fallback 340g / 19x19x10cm).</bpmn:documentation>
+      <bpmn:incoming>Flow_ProsesPengiriman_4</bpmn:incoming>
+      <bpmn:outgoing>Flow_ProsesPengiriman_5</bpmn:outgoing>
+    </bpmn:serviceTask>
+    <bpmn:serviceTask id="ProsesPengiriman_n6" name="Proses pembuatan pengiriman &amp; resi">
+      <bpmn:incoming>Flow_ProsesPengiriman_5</bpmn:incoming>
+      <bpmn:outgoing>Flow_ProsesPengiriman_6</bpmn:outgoing>
+    </bpmn:serviceTask>
+    <bpmn:exclusiveGateway id="ProsesPengiriman_n7" name="Berhasil buat resi?">
+      <bpmn:incoming>Flow_ProsesPengiriman_6</bpmn:incoming>
+      <bpmn:outgoing>Flow_ProsesPengiriman_7</bpmn:outgoing>
+      <bpmn:outgoing>Flow_ProsesPengiriman_9</bpmn:outgoing>
+    </bpmn:exclusiveGateway>
+    <bpmn:serviceTask id="ProsesPengiriman_n8" name="Lepas kunci; pesanan tetap paid">
+      <bpmn:incoming>Flow_ProsesPengiriman_7</bpmn:incoming>
+      <bpmn:outgoing>Flow_ProsesPengiriman_8</bpmn:outgoing>
+    </bpmn:serviceTask>
+    <bpmn:endEvent id="ProsesPengiriman_n9" name="Gagal, dapat dicoba lagi">
+      <bpmn:incoming>Flow_ProsesPengiriman_8</bpmn:incoming>
+    </bpmn:endEvent>
+    <bpmn:serviceTask id="ProsesPengiriman_n10" name="Simpan ID &amp; resi; status shipped; audit create_shipment">
+      <bpmn:documentation>Bila simpan DB gagal setelah Biteship sukses, ID pengiriman tetap disimpan agar tidak terjadi pembuatan pengiriman ganda.</bpmn:documentation>
+      <bpmn:incoming>Flow_ProsesPengiriman_9</bpmn:incoming>
+      <bpmn:outgoing>Flow_ProsesPengiriman_10</bpmn:outgoing>
+    </bpmn:serviceTask>
+    <bpmn:exclusiveGateway id="ProsesPengiriman_n11" name="Webhook HMAC-SHA256 valid?">
+      <bpmn:incoming>Flow_ProsesPengiriman_10</bpmn:incoming>
+      <bpmn:outgoing>Flow_ProsesPengiriman_11</bpmn:outgoing>
+      <bpmn:outgoing>Flow_ProsesPengiriman_13</bpmn:outgoing>
+    </bpmn:exclusiveGateway>
+    <bpmn:userTask id="ProsesPengiriman_n12" name="Lacak resi manual (delivered -&gt; tandai selesai)">
+      <bpmn:incoming>Flow_ProsesPengiriman_11</bpmn:incoming>
+      <bpmn:outgoing>Flow_ProsesPengiriman_12</bpmn:outgoing>
+    </bpmn:userTask>
+    <bpmn:exclusiveGateway id="ProsesPengiriman_n13" name="Status Biteship?">
+      <bpmn:incoming>Flow_ProsesPengiriman_13</bpmn:incoming>
+      <bpmn:outgoing>Flow_ProsesPengiriman_14</bpmn:outgoing>
+      <bpmn:outgoing>Flow_ProsesPengiriman_16</bpmn:outgoing>
+      <bpmn:outgoing>Flow_ProsesPengiriman_18</bpmn:outgoing>
+    </bpmn:exclusiveGateway>
+    <bpmn:serviceTask id="ProsesPengiriman_n14" name="Status shipped (return_in_transit belum final)">
+      <bpmn:incoming>Flow_ProsesPengiriman_14</bpmn:incoming>
+      <bpmn:outgoing>Flow_ProsesPengiriman_15</bpmn:outgoing>
+    </bpmn:serviceTask>
+    <bpmn:serviceTask id="ProsesPengiriman_n15" name="Perbarui status ke delivered">
+      <bpmn:incoming>Flow_ProsesPengiriman_16</bpmn:incoming>
+      <bpmn:outgoing>Flow_ProsesPengiriman_17</bpmn:outgoing>
+    </bpmn:serviceTask>
+    <bpmn:serviceTask id="ProsesPengiriman_n16" name="Status cancelled/returned; pulihkan stok &amp; promo">
+      <bpmn:incoming>Flow_ProsesPengiriman_18</bpmn:incoming>
+      <bpmn:outgoing>Flow_ProsesPengiriman_19</bpmn:outgoing>
+    </bpmn:serviceTask>
+    <bpmn:endEvent id="ProsesPengiriman_n17" name="Masih dikirim (shipped)">
+      <bpmn:incoming>Flow_ProsesPengiriman_15</bpmn:incoming>
+    </bpmn:endEvent>
+    <bpmn:endEvent id="ProsesPengiriman_n18" name="Pesanan selesai (delivered)">
+      <bpmn:incoming>Flow_ProsesPengiriman_12</bpmn:incoming>
+      <bpmn:incoming>Flow_ProsesPengiriman_17</bpmn:incoming>
+    </bpmn:endEvent>
+    <bpmn:endEvent id="ProsesPengiriman_n19" name="Pesanan batal / retur">
+      <bpmn:incoming>Flow_ProsesPengiriman_19</bpmn:incoming>
+    </bpmn:endEvent>
+    <bpmn:sequenceFlow id="Flow_ProsesPengiriman_1" sourceRef="ProsesPengiriman_n1" targetRef="ProsesPengiriman_n2" />
+    <bpmn:sequenceFlow id="Flow_ProsesPengiriman_2" sourceRef="ProsesPengiriman_n2" targetRef="ProsesPengiriman_n3" />
+    <bpmn:sequenceFlow id="Flow_ProsesPengiriman_3" name="Tidak" sourceRef="ProsesPengiriman_n3" targetRef="ProsesPengiriman_n4">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">Tidak</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="Flow_ProsesPengiriman_4" name="Ya" sourceRef="ProsesPengiriman_n3" targetRef="ProsesPengiriman_n5">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">Ya</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="Flow_ProsesPengiriman_5" sourceRef="ProsesPengiriman_n5" targetRef="ProsesPengiriman_n6" />
+    <bpmn:sequenceFlow id="Flow_ProsesPengiriman_6" sourceRef="ProsesPengiriman_n6" targetRef="ProsesPengiriman_n7" />
+    <bpmn:sequenceFlow id="Flow_ProsesPengiriman_7" name="Tidak" sourceRef="ProsesPengiriman_n7" targetRef="ProsesPengiriman_n8">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">Tidak</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="Flow_ProsesPengiriman_8" sourceRef="ProsesPengiriman_n8" targetRef="ProsesPengiriman_n9" />
+    <bpmn:sequenceFlow id="Flow_ProsesPengiriman_9" name="Ya" sourceRef="ProsesPengiriman_n7" targetRef="ProsesPengiriman_n10">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">Ya</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="Flow_ProsesPengiriman_10" sourceRef="ProsesPengiriman_n10" targetRef="ProsesPengiriman_n11" />
+    <bpmn:sequenceFlow id="Flow_ProsesPengiriman_11" name="Tidak" sourceRef="ProsesPengiriman_n11" targetRef="ProsesPengiriman_n12">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">Tidak</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="Flow_ProsesPengiriman_12" sourceRef="ProsesPengiriman_n12" targetRef="ProsesPengiriman_n18" />
+    <bpmn:sequenceFlow id="Flow_ProsesPengiriman_13" name="Ya" sourceRef="ProsesPengiriman_n11" targetRef="ProsesPengiriman_n13">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">Ya</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="Flow_ProsesPengiriman_14" name="in_transit / return_in_transit" sourceRef="ProsesPengiriman_n13" targetRef="ProsesPengiriman_n14">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">in_transit / return_in_transit</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="Flow_ProsesPengiriman_15" sourceRef="ProsesPengiriman_n14" targetRef="ProsesPengiriman_n17" />
+    <bpmn:sequenceFlow id="Flow_ProsesPengiriman_16" name="delivered" sourceRef="ProsesPengiriman_n13" targetRef="ProsesPengiriman_n15">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">delivered</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="Flow_ProsesPengiriman_17" sourceRef="ProsesPengiriman_n15" targetRef="ProsesPengiriman_n18" />
+    <bpmn:sequenceFlow id="Flow_ProsesPengiriman_18" name="cancelled / returned" sourceRef="ProsesPengiriman_n13" targetRef="ProsesPengiriman_n16">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">cancelled / returned</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="Flow_ProsesPengiriman_19" sourceRef="ProsesPengiriman_n16" targetRef="ProsesPengiriman_n19" />
+  </bpmn:process>
+  <bpmn:process id="Process_ProsesFpGrowth" name="6.4 Proses Analisis FP-Growth" isExecutable="false">
+    <bpmn:laneSet id="LaneSet_ProsesFpGrowth">
+      <bpmn:lane id="Lane_ProsesFpGrowth_1" name="Owner">
+        <bpmn:flowNodeRef>ProsesFpGrowth_n1</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>ProsesFpGrowth_n2</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>ProsesFpGrowth_n5</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>ProsesFpGrowth_n9</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>ProsesFpGrowth_n13</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>ProsesFpGrowth_n14</bpmn:flowNodeRef>
+      </bpmn:lane>
+      <bpmn:lane id="Lane_ProsesFpGrowth_2" name="Sistem">
+        <bpmn:flowNodeRef>ProsesFpGrowth_n3</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>ProsesFpGrowth_n4</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>ProsesFpGrowth_n6</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>ProsesFpGrowth_n7</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>ProsesFpGrowth_n8</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>ProsesFpGrowth_n10</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>ProsesFpGrowth_n11</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>ProsesFpGrowth_n12</bpmn:flowNodeRef>
+      </bpmn:lane>
+    </bpmn:laneSet>
+    <bpmn:startEvent id="ProsesFpGrowth_n1" name="Buka Ringkasan &gt; Rekomendasi Bundling">
+      <bpmn:outgoing>Flow_ProsesFpGrowth_1</bpmn:outgoing>
+    </bpmn:startEvent>
+    <bpmn:userTask id="ProsesFpGrowth_n2" name="Atur minSupport (1-50%) &amp; minConfidence (10-100%)">
+      <bpmn:incoming>Flow_ProsesFpGrowth_1</bpmn:incoming>
+      <bpmn:outgoing>Flow_ProsesFpGrowth_2</bpmn:outgoing>
+    </bpmn:userTask>
+    <bpmn:serviceTask id="ProsesFpGrowth_n3" name="Validasi parameter &amp; rate limit (3/60dtk)">
+      <bpmn:incoming>Flow_ProsesFpGrowth_2</bpmn:incoming>
+      <bpmn:outgoing>Flow_ProsesFpGrowth_3</bpmn:outgoing>
+    </bpmn:serviceTask>
+    <bpmn:exclusiveGateway id="ProsesFpGrowth_n4" name="Parameter valid?">
+      <bpmn:incoming>Flow_ProsesFpGrowth_3</bpmn:incoming>
+      <bpmn:outgoing>Flow_ProsesFpGrowth_4</bpmn:outgoing>
+      <bpmn:outgoing>Flow_ProsesFpGrowth_5</bpmn:outgoing>
+    </bpmn:exclusiveGateway>
+    <bpmn:endEvent id="ProsesFpGrowth_n5" name="Ditolak (pesan galat)">
+      <bpmn:incoming>Flow_ProsesFpGrowth_4</bpmn:incoming>
+    </bpmn:endEvent>
+    <bpmn:serviceTask id="ProsesFpGrowth_n6" name="Ambil maks 10.000 pesanan delivered terbaru">
+      <bpmn:incoming>Flow_ProsesFpGrowth_5</bpmn:incoming>
+      <bpmn:outgoing>Flow_ProsesFpGrowth_6</bpmn:outgoing>
+    </bpmn:serviceTask>
+    <bpmn:exclusiveGateway id="ProsesFpGrowth_n7" name="Ada pesanan delivered?">
+      <bpmn:incoming>Flow_ProsesFpGrowth_6</bpmn:incoming>
+      <bpmn:outgoing>Flow_ProsesFpGrowth_7</bpmn:outgoing>
+      <bpmn:outgoing>Flow_ProsesFpGrowth_9</bpmn:outgoing>
+    </bpmn:exclusiveGateway>
+    <bpmn:serviceTask id="ProsesFpGrowth_n8" name="Bersihkan aturan lama &amp; cache">
+      <bpmn:incoming>Flow_ProsesFpGrowth_7</bpmn:incoming>
+      <bpmn:outgoing>Flow_ProsesFpGrowth_8</bpmn:outgoing>
+    </bpmn:serviceTask>
+    <bpmn:endEvent id="ProsesFpGrowth_n9" name="Selesai (0 aturan)">
+      <bpmn:incoming>Flow_ProsesFpGrowth_8</bpmn:incoming>
+    </bpmn:endEvent>
+    <bpmn:serviceTask id="ProsesFpGrowth_n10" name="Jalankan 8 langkah FP-Growth (FP-Tree &amp; rules)">
+      <bpmn:documentation>8 langkah: (1) frekuensi item, (2) saring frequent items, (3) urutkan transaksi, (4) bangun FP-Tree, (5) header table, (6) conditional pattern base, (7) frequent 2 &amp; 3 itemsets, (8) aturan support, confidence, lift &gt; 1.0.</bpmn:documentation>
+      <bpmn:incoming>Flow_ProsesFpGrowth_9</bpmn:incoming>
+      <bpmn:outgoing>Flow_ProsesFpGrowth_10</bpmn:outgoing>
+    </bpmn:serviceTask>
+    <bpmn:serviceTask id="ProsesFpGrowth_n11" name="Saring maks 10 aturan (maks 5 trio + pasangan)">
+      <bpmn:incoming>Flow_ProsesFpGrowth_10</bpmn:incoming>
+      <bpmn:outgoing>Flow_ProsesFpGrowth_11</bpmn:outgoing>
+    </bpmn:serviceTask>
+    <bpmn:serviceTask id="ProsesFpGrowth_n12" name="Ganti aturan lama (batch_id) &amp; hapus cache">
+      <bpmn:incoming>Flow_ProsesFpGrowth_11</bpmn:incoming>
+      <bpmn:outgoing>Flow_ProsesFpGrowth_12</bpmn:outgoing>
+    </bpmn:serviceTask>
+    <bpmn:userTask id="ProsesFpGrowth_n13" name="Lihat visualisasi 8 langkah &amp; kartu bundling">
+      <bpmn:incoming>Flow_ProsesFpGrowth_12</bpmn:incoming>
+      <bpmn:outgoing>Flow_ProsesFpGrowth_13</bpmn:outgoing>
+    </bpmn:userTask>
+    <bpmn:endEvent id="ProsesFpGrowth_n14" name="Rekomendasi aktif (produk &amp; keranjang)">
+      <bpmn:incoming>Flow_ProsesFpGrowth_13</bpmn:incoming>
+    </bpmn:endEvent>
+    <bpmn:sequenceFlow id="Flow_ProsesFpGrowth_1" sourceRef="ProsesFpGrowth_n1" targetRef="ProsesFpGrowth_n2" />
+    <bpmn:sequenceFlow id="Flow_ProsesFpGrowth_2" sourceRef="ProsesFpGrowth_n2" targetRef="ProsesFpGrowth_n3" />
+    <bpmn:sequenceFlow id="Flow_ProsesFpGrowth_3" sourceRef="ProsesFpGrowth_n3" targetRef="ProsesFpGrowth_n4" />
+    <bpmn:sequenceFlow id="Flow_ProsesFpGrowth_4" name="Tidak" sourceRef="ProsesFpGrowth_n4" targetRef="ProsesFpGrowth_n5">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">Tidak</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="Flow_ProsesFpGrowth_5" name="Ya" sourceRef="ProsesFpGrowth_n4" targetRef="ProsesFpGrowth_n6">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">Ya</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="Flow_ProsesFpGrowth_6" sourceRef="ProsesFpGrowth_n6" targetRef="ProsesFpGrowth_n7" />
+    <bpmn:sequenceFlow id="Flow_ProsesFpGrowth_7" name="Tidak" sourceRef="ProsesFpGrowth_n7" targetRef="ProsesFpGrowth_n8">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">Tidak</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="Flow_ProsesFpGrowth_8" sourceRef="ProsesFpGrowth_n8" targetRef="ProsesFpGrowth_n9" />
+    <bpmn:sequenceFlow id="Flow_ProsesFpGrowth_9" name="Ya" sourceRef="ProsesFpGrowth_n7" targetRef="ProsesFpGrowth_n10">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">Ya</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="Flow_ProsesFpGrowth_10" sourceRef="ProsesFpGrowth_n10" targetRef="ProsesFpGrowth_n11" />
+    <bpmn:sequenceFlow id="Flow_ProsesFpGrowth_11" sourceRef="ProsesFpGrowth_n11" targetRef="ProsesFpGrowth_n12" />
+    <bpmn:sequenceFlow id="Flow_ProsesFpGrowth_12" sourceRef="ProsesFpGrowth_n12" targetRef="ProsesFpGrowth_n13" />
+    <bpmn:sequenceFlow id="Flow_ProsesFpGrowth_13" sourceRef="ProsesFpGrowth_n13" targetRef="ProsesFpGrowth_n14" />
+  </bpmn:process>
+  <bpmn:process id="Process_ProsesManajemenProduk" name="6.5 Proses Manajemen Produk" isExecutable="false">
+    <bpmn:laneSet id="LaneSet_ProsesManajemenProduk">
+      <bpmn:lane id="Lane_ProsesManajemenProduk_1" name="Admin/Owner">
+        <bpmn:flowNodeRef>ProsesManajemenProduk_n1</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>ProsesManajemenProduk_n2</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>ProsesManajemenProduk_n3</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>ProsesManajemenProduk_n4</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>ProsesManajemenProduk_n5</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>ProsesManajemenProduk_n9</bpmn:flowNodeRef>
+      </bpmn:lane>
+      <bpmn:lane id="Lane_ProsesManajemenProduk_2" name="Sistem">
+        <bpmn:flowNodeRef>ProsesManajemenProduk_n6</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>ProsesManajemenProduk_n7</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>ProsesManajemenProduk_n8</bpmn:flowNodeRef>
+      </bpmn:lane>
+    </bpmn:laneSet>
+    <bpmn:startEvent id="ProsesManajemenProduk_n1" name="Buka tab Katalog Produk">
+      <bpmn:outgoing>Flow_ProsesManajemenProduk_1</bpmn:outgoing>
+    </bpmn:startEvent>
+    <bpmn:exclusiveGateway id="ProsesManajemenProduk_n2" name="Pilih aksi produk?">
+      <bpmn:incoming>Flow_ProsesManajemenProduk_1</bpmn:incoming>
+      <bpmn:outgoing>Flow_ProsesManajemenProduk_2</bpmn:outgoing>
+      <bpmn:outgoing>Flow_ProsesManajemenProduk_3</bpmn:outgoing>
+      <bpmn:outgoing>Flow_ProsesManajemenProduk_4</bpmn:outgoing>
+    </bpmn:exclusiveGateway>
+    <bpmn:userTask id="ProsesManajemenProduk_n3" name="Isi form tambah produk/varian &amp; unggah foto">
+      <bpmn:incoming>Flow_ProsesManajemenProduk_2</bpmn:incoming>
+      <bpmn:outgoing>Flow_ProsesManajemenProduk_5</bpmn:outgoing>
+    </bpmn:userTask>
+    <bpmn:userTask id="ProsesManajemenProduk_n4" name="Edit data produk, varian, stok, atau foto">
+      <bpmn:incoming>Flow_ProsesManajemenProduk_3</bpmn:incoming>
+      <bpmn:outgoing>Flow_ProsesManajemenProduk_6</bpmn:outgoing>
+    </bpmn:userTask>
+    <bpmn:userTask id="ProsesManajemenProduk_n5" name="Klik hapus &amp; konfirmasi dialog">
+      <bpmn:incoming>Flow_ProsesManajemenProduk_4</bpmn:incoming>
+      <bpmn:outgoing>Flow_ProsesManajemenProduk_7</bpmn:outgoing>
+    </bpmn:userTask>
+    <bpmn:serviceTask id="ProsesManajemenProduk_n6" name="Validasi duplikat; buat slug; simpan; audit create_product">
+      <bpmn:documentation>Menolak nama produk / ukuran varian duplikat (case-insensitive). Produk baru wajib foto utama (img) dan foto detail (foto_2).</bpmn:documentation>
+      <bpmn:incoming>Flow_ProsesManajemenProduk_5</bpmn:incoming>
+      <bpmn:outgoing>Flow_ProsesManajemenProduk_8</bpmn:outgoing>
+    </bpmn:serviceTask>
+    <bpmn:serviceTask id="ProsesManajemenProduk_n7" name="Tolak duplikat &amp; URL tak valid; hapus foto lama; audit update">
+      <bpmn:documentation>Foto utama null diabaikan. File foto lama yang tidak dipakai dibersihkan. Audit update_product.</bpmn:documentation>
+      <bpmn:incoming>Flow_ProsesManajemenProduk_6</bpmn:incoming>
+      <bpmn:outgoing>Flow_ProsesManajemenProduk_9</bpmn:outgoing>
+    </bpmn:serviceTask>
+    <bpmn:serviceTask id="ProsesManajemenProduk_n8" name="Hapus varian (induk jika terakhir); hapus foto; audit delete">
+      <bpmn:documentation>Audit delete_product.</bpmn:documentation>
+      <bpmn:incoming>Flow_ProsesManajemenProduk_7</bpmn:incoming>
+      <bpmn:outgoing>Flow_ProsesManajemenProduk_10</bpmn:outgoing>
+    </bpmn:serviceTask>
+    <bpmn:endEvent id="ProsesManajemenProduk_n9" name="Perubahan produk tersimpan">
+      <bpmn:incoming>Flow_ProsesManajemenProduk_8</bpmn:incoming>
+      <bpmn:incoming>Flow_ProsesManajemenProduk_9</bpmn:incoming>
+      <bpmn:incoming>Flow_ProsesManajemenProduk_10</bpmn:incoming>
+    </bpmn:endEvent>
+    <bpmn:sequenceFlow id="Flow_ProsesManajemenProduk_1" sourceRef="ProsesManajemenProduk_n1" targetRef="ProsesManajemenProduk_n2" />
+    <bpmn:sequenceFlow id="Flow_ProsesManajemenProduk_2" name="Tambah" sourceRef="ProsesManajemenProduk_n2" targetRef="ProsesManajemenProduk_n3">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">Tambah</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="Flow_ProsesManajemenProduk_3" name="Edit" sourceRef="ProsesManajemenProduk_n2" targetRef="ProsesManajemenProduk_n4">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">Edit</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="Flow_ProsesManajemenProduk_4" name="Hapus" sourceRef="ProsesManajemenProduk_n2" targetRef="ProsesManajemenProduk_n5">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">Hapus</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="Flow_ProsesManajemenProduk_5" sourceRef="ProsesManajemenProduk_n3" targetRef="ProsesManajemenProduk_n6" />
+    <bpmn:sequenceFlow id="Flow_ProsesManajemenProduk_6" sourceRef="ProsesManajemenProduk_n4" targetRef="ProsesManajemenProduk_n7" />
+    <bpmn:sequenceFlow id="Flow_ProsesManajemenProduk_7" sourceRef="ProsesManajemenProduk_n5" targetRef="ProsesManajemenProduk_n8" />
+    <bpmn:sequenceFlow id="Flow_ProsesManajemenProduk_8" sourceRef="ProsesManajemenProduk_n6" targetRef="ProsesManajemenProduk_n9" />
+    <bpmn:sequenceFlow id="Flow_ProsesManajemenProduk_9" sourceRef="ProsesManajemenProduk_n7" targetRef="ProsesManajemenProduk_n9" />
+    <bpmn:sequenceFlow id="Flow_ProsesManajemenProduk_10" sourceRef="ProsesManajemenProduk_n8" targetRef="ProsesManajemenProduk_n9" />
+  </bpmn:process>
+  <bpmn:process id="Process_ProsesRegistrasiAutentikasi" name="6.6 Proses Registrasi dan Autentikasi" isExecutable="false">
+    <bpmn:laneSet id="LaneSet_ProsesRegistrasiAutentikasi">
+      <bpmn:lane id="Lane_ProsesRegistrasiAutentikasi_1" name="Pengguna">
+        <bpmn:flowNodeRef>ProsesRegistrasiAutentikasi_n1</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>ProsesRegistrasiAutentikasi_n2</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>ProsesRegistrasiAutentikasi_n3</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>ProsesRegistrasiAutentikasi_n5</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>ProsesRegistrasiAutentikasi_n7</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>ProsesRegistrasiAutentikasi_n11</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>ProsesRegistrasiAutentikasi_n12</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>ProsesRegistrasiAutentikasi_n15</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>ProsesRegistrasiAutentikasi_n17</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>ProsesRegistrasiAutentikasi_n18</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>ProsesRegistrasiAutentikasi_n20</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>ProsesRegistrasiAutentikasi_n22</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>ProsesRegistrasiAutentikasi_n23</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>ProsesRegistrasiAutentikasi_n25</bpmn:flowNodeRef>
+      </bpmn:lane>
+      <bpmn:lane id="Lane_ProsesRegistrasiAutentikasi_2" name="Sistem">
+        <bpmn:flowNodeRef>ProsesRegistrasiAutentikasi_n4</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>ProsesRegistrasiAutentikasi_n6</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>ProsesRegistrasiAutentikasi_n8</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>ProsesRegistrasiAutentikasi_n9</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>ProsesRegistrasiAutentikasi_n10</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>ProsesRegistrasiAutentikasi_n13</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>ProsesRegistrasiAutentikasi_n14</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>ProsesRegistrasiAutentikasi_n16</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>ProsesRegistrasiAutentikasi_n19</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>ProsesRegistrasiAutentikasi_n21</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>ProsesRegistrasiAutentikasi_n24</bpmn:flowNodeRef>
+      </bpmn:lane>
+    </bpmn:laneSet>
+    <bpmn:startEvent id="ProsesRegistrasiAutentikasi_n1" name="Buka masuk / daftar / undangan">
+      <bpmn:outgoing>Flow_ProsesRegistrasiAutentikasi_1</bpmn:outgoing>
+    </bpmn:startEvent>
+    <bpmn:exclusiveGateway id="ProsesRegistrasiAutentikasi_n2" name="Pilih alur autentikasi?">
+      <bpmn:incoming>Flow_ProsesRegistrasiAutentikasi_1</bpmn:incoming>
+      <bpmn:outgoing>Flow_ProsesRegistrasiAutentikasi_2</bpmn:outgoing>
+      <bpmn:outgoing>Flow_ProsesRegistrasiAutentikasi_3</bpmn:outgoing>
+      <bpmn:outgoing>Flow_ProsesRegistrasiAutentikasi_4</bpmn:outgoing>
+      <bpmn:outgoing>Flow_ProsesRegistrasiAutentikasi_5</bpmn:outgoing>
+    </bpmn:exclusiveGateway>
+    <bpmn:userTask id="ProsesRegistrasiAutentikasi_n3" name="Daftar: nama, email @gmail.com, password &gt;= 8">
+      <bpmn:incoming>Flow_ProsesRegistrasiAutentikasi_2</bpmn:incoming>
+      <bpmn:outgoing>Flow_ProsesRegistrasiAutentikasi_6</bpmn:outgoing>
+    </bpmn:userTask>
+    <bpmn:exclusiveGateway id="ProsesRegistrasiAutentikasi_n4" name="@gmail &amp; belum verifikasi?">
+      <bpmn:incoming>Flow_ProsesRegistrasiAutentikasi_6</bpmn:incoming>
+      <bpmn:outgoing>Flow_ProsesRegistrasiAutentikasi_7</bpmn:outgoing>
+      <bpmn:outgoing>Flow_ProsesRegistrasiAutentikasi_8</bpmn:outgoing>
+    </bpmn:exclusiveGateway>
+    <bpmn:endEvent id="ProsesRegistrasiAutentikasi_n5" name="Ditolak (domain / terdaftar)">
+      <bpmn:incoming>Flow_ProsesRegistrasiAutentikasi_7</bpmn:incoming>
+    </bpmn:endEvent>
+    <bpmn:serviceTask id="ProsesRegistrasiAutentikasi_n6" name="Buat/kirim ulang OTP 6 digit (10 mnt, jeda 60 dtk)">
+      <bpmn:documentation>Akun lama yang belum verifikasi tidak diubah nama/password-nya; hanya kirim ulang OTP ke email asli.</bpmn:documentation>
+      <bpmn:incoming>Flow_ProsesRegistrasiAutentikasi_8</bpmn:incoming>
+      <bpmn:outgoing>Flow_ProsesRegistrasiAutentikasi_9</bpmn:outgoing>
+    </bpmn:serviceTask>
+    <bpmn:userTask id="ProsesRegistrasiAutentikasi_n7" name="Masukkan OTP 6 digit pada form">
+      <bpmn:incoming>Flow_ProsesRegistrasiAutentikasi_9</bpmn:incoming>
+      <bpmn:incoming>Flow_ProsesRegistrasiAutentikasi_12</bpmn:incoming>
+      <bpmn:outgoing>Flow_ProsesRegistrasiAutentikasi_10</bpmn:outgoing>
+    </bpmn:userTask>
+    <bpmn:exclusiveGateway id="ProsesRegistrasiAutentikasi_n8" name="OTP valid (&lt; 5 salah)?">
+      <bpmn:incoming>Flow_ProsesRegistrasiAutentikasi_10</bpmn:incoming>
+      <bpmn:outgoing>Flow_ProsesRegistrasiAutentikasi_11</bpmn:outgoing>
+      <bpmn:outgoing>Flow_ProsesRegistrasiAutentikasi_13</bpmn:outgoing>
+    </bpmn:exclusiveGateway>
+    <bpmn:serviceTask id="ProsesRegistrasiAutentikasi_n9" name="Tambah hitungan salah; tolak OTP">
+      <bpmn:incoming>Flow_ProsesRegistrasiAutentikasi_11</bpmn:incoming>
+      <bpmn:outgoing>Flow_ProsesRegistrasiAutentikasi_12</bpmn:outgoing>
+    </bpmn:serviceTask>
+    <bpmn:serviceTask id="ProsesRegistrasiAutentikasi_n10" name="Verifikasi email atomik &amp; terbitkan sesi">
+      <bpmn:incoming>Flow_ProsesRegistrasiAutentikasi_13</bpmn:incoming>
+      <bpmn:outgoing>Flow_ProsesRegistrasiAutentikasi_14</bpmn:outgoing>
+    </bpmn:serviceTask>
+    <bpmn:endEvent id="ProsesRegistrasiAutentikasi_n11" name="Terdaftar &amp; masuk beranda">
+      <bpmn:incoming>Flow_ProsesRegistrasiAutentikasi_14</bpmn:incoming>
+    </bpmn:endEvent>
+    <bpmn:userTask id="ProsesRegistrasiAutentikasi_n12" name="Login: isi email &amp; password">
+      <bpmn:incoming>Flow_ProsesRegistrasiAutentikasi_3</bpmn:incoming>
+      <bpmn:outgoing>Flow_ProsesRegistrasiAutentikasi_15</bpmn:outgoing>
+    </bpmn:userTask>
+    <bpmn:serviceTask id="ProsesRegistrasiAutentikasi_n13" name="Cek akun aktif, bcrypt &amp; email terverifikasi">
+      <bpmn:incoming>Flow_ProsesRegistrasiAutentikasi_15</bpmn:incoming>
+      <bpmn:outgoing>Flow_ProsesRegistrasiAutentikasi_16</bpmn:outgoing>
+    </bpmn:serviceTask>
+    <bpmn:exclusiveGateway id="ProsesRegistrasiAutentikasi_n14" name="Kredensial valid?">
+      <bpmn:incoming>Flow_ProsesRegistrasiAutentikasi_16</bpmn:incoming>
+      <bpmn:outgoing>Flow_ProsesRegistrasiAutentikasi_17</bpmn:outgoing>
+      <bpmn:outgoing>Flow_ProsesRegistrasiAutentikasi_18</bpmn:outgoing>
+    </bpmn:exclusiveGateway>
+    <bpmn:endEvent id="ProsesRegistrasiAutentikasi_n15" name="Login ditolak">
+      <bpmn:incoming>Flow_ProsesRegistrasiAutentikasi_17</bpmn:incoming>
+    </bpmn:endEvent>
+    <bpmn:serviceTask id="ProsesRegistrasiAutentikasi_n16" name="Terbitkan sesi (akses 15 mnt, refresh 7 hari)">
+      <bpmn:incoming>Flow_ProsesRegistrasiAutentikasi_18</bpmn:incoming>
+      <bpmn:outgoing>Flow_ProsesRegistrasiAutentikasi_19</bpmn:outgoing>
+    </bpmn:serviceTask>
+    <bpmn:endEvent id="ProsesRegistrasiAutentikasi_n17" name="Masuk ke beranda">
+      <bpmn:incoming>Flow_ProsesRegistrasiAutentikasi_19</bpmn:incoming>
+    </bpmn:endEvent>
+    <bpmn:userTask id="ProsesRegistrasiAutentikasi_n18" name="Lupa password: isi email">
+      <bpmn:incoming>Flow_ProsesRegistrasiAutentikasi_4</bpmn:incoming>
+      <bpmn:outgoing>Flow_ProsesRegistrasiAutentikasi_20</bpmn:outgoing>
+    </bpmn:userTask>
+    <bpmn:serviceTask id="ProsesRegistrasiAutentikasi_n19" name="Kirim tautan reset (30 mnt, respons umum)">
+      <bpmn:incoming>Flow_ProsesRegistrasiAutentikasi_20</bpmn:incoming>
+      <bpmn:outgoing>Flow_ProsesRegistrasiAutentikasi_21</bpmn:outgoing>
+    </bpmn:serviceTask>
+    <bpmn:userTask id="ProsesRegistrasiAutentikasi_n20" name="Buka tautan &amp; isi password baru">
+      <bpmn:incoming>Flow_ProsesRegistrasiAutentikasi_21</bpmn:incoming>
+      <bpmn:outgoing>Flow_ProsesRegistrasiAutentikasi_22</bpmn:outgoing>
+    </bpmn:userTask>
+    <bpmn:serviceTask id="ProsesRegistrasiAutentikasi_n21" name="Simpan password baru; cabut semua sesi lama">
+      <bpmn:incoming>Flow_ProsesRegistrasiAutentikasi_22</bpmn:incoming>
+      <bpmn:outgoing>Flow_ProsesRegistrasiAutentikasi_23</bpmn:outgoing>
+    </bpmn:serviceTask>
+    <bpmn:endEvent id="ProsesRegistrasiAutentikasi_n22" name="Diminta login ulang">
+      <bpmn:incoming>Flow_ProsesRegistrasiAutentikasi_23</bpmn:incoming>
+    </bpmn:endEvent>
+    <bpmn:userTask id="ProsesRegistrasiAutentikasi_n23" name="Undangan Admin: buka /invite &amp; atur password">
+      <bpmn:incoming>Flow_ProsesRegistrasiAutentikasi_5</bpmn:incoming>
+      <bpmn:outgoing>Flow_ProsesRegistrasiAutentikasi_24</bpmn:outgoing>
+    </bpmn:userTask>
+    <bpmn:serviceTask id="ProsesRegistrasiAutentikasi_n24" name="Validasi token (48 jam), verifikasi &amp; terbitkan sesi">
+      <bpmn:incoming>Flow_ProsesRegistrasiAutentikasi_24</bpmn:incoming>
+      <bpmn:outgoing>Flow_ProsesRegistrasiAutentikasi_25</bpmn:outgoing>
+    </bpmn:serviceTask>
+    <bpmn:endEvent id="ProsesRegistrasiAutentikasi_n25" name="Akun admin aktif &amp; masuk">
+      <bpmn:incoming>Flow_ProsesRegistrasiAutentikasi_25</bpmn:incoming>
+    </bpmn:endEvent>
+    <bpmn:sequenceFlow id="Flow_ProsesRegistrasiAutentikasi_1" sourceRef="ProsesRegistrasiAutentikasi_n1" targetRef="ProsesRegistrasiAutentikasi_n2" />
+    <bpmn:sequenceFlow id="Flow_ProsesRegistrasiAutentikasi_2" name="Daftar" sourceRef="ProsesRegistrasiAutentikasi_n2" targetRef="ProsesRegistrasiAutentikasi_n3">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">Daftar</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="Flow_ProsesRegistrasiAutentikasi_3" name="Masuk" sourceRef="ProsesRegistrasiAutentikasi_n2" targetRef="ProsesRegistrasiAutentikasi_n12">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">Masuk</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="Flow_ProsesRegistrasiAutentikasi_4" name="Lupa password" sourceRef="ProsesRegistrasiAutentikasi_n2" targetRef="ProsesRegistrasiAutentikasi_n18">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">Lupa password</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="Flow_ProsesRegistrasiAutentikasi_5" name="Undangan admin" sourceRef="ProsesRegistrasiAutentikasi_n2" targetRef="ProsesRegistrasiAutentikasi_n23">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">Undangan admin</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="Flow_ProsesRegistrasiAutentikasi_6" sourceRef="ProsesRegistrasiAutentikasi_n3" targetRef="ProsesRegistrasiAutentikasi_n4" />
+    <bpmn:sequenceFlow id="Flow_ProsesRegistrasiAutentikasi_7" name="Tidak" sourceRef="ProsesRegistrasiAutentikasi_n4" targetRef="ProsesRegistrasiAutentikasi_n5">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">Tidak</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="Flow_ProsesRegistrasiAutentikasi_8" name="Ya" sourceRef="ProsesRegistrasiAutentikasi_n4" targetRef="ProsesRegistrasiAutentikasi_n6">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">Ya</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="Flow_ProsesRegistrasiAutentikasi_9" sourceRef="ProsesRegistrasiAutentikasi_n6" targetRef="ProsesRegistrasiAutentikasi_n7" />
+    <bpmn:sequenceFlow id="Flow_ProsesRegistrasiAutentikasi_10" sourceRef="ProsesRegistrasiAutentikasi_n7" targetRef="ProsesRegistrasiAutentikasi_n8" />
+    <bpmn:sequenceFlow id="Flow_ProsesRegistrasiAutentikasi_11" name="Tidak" sourceRef="ProsesRegistrasiAutentikasi_n8" targetRef="ProsesRegistrasiAutentikasi_n9">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">Tidak</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="Flow_ProsesRegistrasiAutentikasi_12" name="Coba / kirim ulang" sourceRef="ProsesRegistrasiAutentikasi_n9" targetRef="ProsesRegistrasiAutentikasi_n7" />
+    <bpmn:sequenceFlow id="Flow_ProsesRegistrasiAutentikasi_13" name="Ya" sourceRef="ProsesRegistrasiAutentikasi_n8" targetRef="ProsesRegistrasiAutentikasi_n10">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">Ya</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="Flow_ProsesRegistrasiAutentikasi_14" sourceRef="ProsesRegistrasiAutentikasi_n10" targetRef="ProsesRegistrasiAutentikasi_n11" />
+    <bpmn:sequenceFlow id="Flow_ProsesRegistrasiAutentikasi_15" sourceRef="ProsesRegistrasiAutentikasi_n12" targetRef="ProsesRegistrasiAutentikasi_n13" />
+    <bpmn:sequenceFlow id="Flow_ProsesRegistrasiAutentikasi_16" sourceRef="ProsesRegistrasiAutentikasi_n13" targetRef="ProsesRegistrasiAutentikasi_n14" />
+    <bpmn:sequenceFlow id="Flow_ProsesRegistrasiAutentikasi_17" name="Tidak" sourceRef="ProsesRegistrasiAutentikasi_n14" targetRef="ProsesRegistrasiAutentikasi_n15">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">Tidak</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="Flow_ProsesRegistrasiAutentikasi_18" name="Ya" sourceRef="ProsesRegistrasiAutentikasi_n14" targetRef="ProsesRegistrasiAutentikasi_n16">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">Ya</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="Flow_ProsesRegistrasiAutentikasi_19" sourceRef="ProsesRegistrasiAutentikasi_n16" targetRef="ProsesRegistrasiAutentikasi_n17" />
+    <bpmn:sequenceFlow id="Flow_ProsesRegistrasiAutentikasi_20" sourceRef="ProsesRegistrasiAutentikasi_n18" targetRef="ProsesRegistrasiAutentikasi_n19" />
+    <bpmn:sequenceFlow id="Flow_ProsesRegistrasiAutentikasi_21" sourceRef="ProsesRegistrasiAutentikasi_n19" targetRef="ProsesRegistrasiAutentikasi_n20" />
+    <bpmn:sequenceFlow id="Flow_ProsesRegistrasiAutentikasi_22" sourceRef="ProsesRegistrasiAutentikasi_n20" targetRef="ProsesRegistrasiAutentikasi_n21" />
+    <bpmn:sequenceFlow id="Flow_ProsesRegistrasiAutentikasi_23" sourceRef="ProsesRegistrasiAutentikasi_n21" targetRef="ProsesRegistrasiAutentikasi_n22" />
+    <bpmn:sequenceFlow id="Flow_ProsesRegistrasiAutentikasi_24" sourceRef="ProsesRegistrasiAutentikasi_n23" targetRef="ProsesRegistrasiAutentikasi_n24" />
+    <bpmn:sequenceFlow id="Flow_ProsesRegistrasiAutentikasi_25" sourceRef="ProsesRegistrasiAutentikasi_n24" targetRef="ProsesRegistrasiAutentikasi_n25" />
+  </bpmn:process>
+  <bpmn:process id="Process_ProsesUlasanRating" name="6.7 Proses Ulasan dan Rating" isExecutable="false">
+    <bpmn:laneSet id="LaneSet_ProsesUlasanRating">
+      <bpmn:lane id="Lane_ProsesUlasanRating_1" name="Pembeli">
+        <bpmn:flowNodeRef>ProsesUlasanRating_n1</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>ProsesUlasanRating_n2</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>ProsesUlasanRating_n4</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>ProsesUlasanRating_n9</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>ProsesUlasanRating_n10</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>ProsesUlasanRating_n11</bpmn:flowNodeRef>
+      </bpmn:lane>
+      <bpmn:lane id="Lane_ProsesUlasanRating_2" name="Sistem">
+        <bpmn:flowNodeRef>ProsesUlasanRating_n3</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>ProsesUlasanRating_n5</bpmn:flowNodeRef>
+      </bpmn:lane>
+      <bpmn:lane id="Lane_ProsesUlasanRating_3" name="Admin/Owner">
+        <bpmn:flowNodeRef>ProsesUlasanRating_n6</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>ProsesUlasanRating_n7</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>ProsesUlasanRating_n8</bpmn:flowNodeRef>
+      </bpmn:lane>
+    </bpmn:laneSet>
+    <bpmn:startEvent id="ProsesUlasanRating_n1" name="Buka detail produk">
+      <bpmn:outgoing>Flow_ProsesUlasanRating_1</bpmn:outgoing>
+    </bpmn:startEvent>
+    <bpmn:userTask id="ProsesUlasanRating_n2" name="Isi rating 1-5 &amp; komentar (3-1000 karakter)">
+      <bpmn:incoming>Flow_ProsesUlasanRating_1</bpmn:incoming>
+      <bpmn:outgoing>Flow_ProsesUlasanRating_2</bpmn:outgoing>
+    </bpmn:userTask>
+    <bpmn:exclusiveGateway id="ProsesUlasanRating_n3" name="Sudah pernah mengulas?">
+      <bpmn:incoming>Flow_ProsesUlasanRating_2</bpmn:incoming>
+      <bpmn:outgoing>Flow_ProsesUlasanRating_3</bpmn:outgoing>
+      <bpmn:outgoing>Flow_ProsesUlasanRating_4</bpmn:outgoing>
+    </bpmn:exclusiveGateway>
+    <bpmn:endEvent id="ProsesUlasanRating_n4" name="Ditolak: sudah mengulas">
+      <bpmn:incoming>Flow_ProsesUlasanRating_3</bpmn:incoming>
+    </bpmn:endEvent>
+    <bpmn:serviceTask id="ProsesUlasanRating_n5" name="Simpan ulasan unik (produk + user) &amp; tampilkan">
+      <bpmn:documentation>Satu ulasan per produk per akun; varian opsional namun harus milik produk terkait.</bpmn:documentation>
+      <bpmn:incoming>Flow_ProsesUlasanRating_4</bpmn:incoming>
+      <bpmn:outgoing>Flow_ProsesUlasanRating_5</bpmn:outgoing>
+    </bpmn:serviceTask>
+    <bpmn:exclusiveGateway id="ProsesUlasanRating_n6" name="Admin/Owner tindak lanjut?">
+      <bpmn:incoming>Flow_ProsesUlasanRating_5</bpmn:incoming>
+      <bpmn:outgoing>Flow_ProsesUlasanRating_6</bpmn:outgoing>
+      <bpmn:outgoing>Flow_ProsesUlasanRating_7</bpmn:outgoing>
+      <bpmn:outgoing>Flow_ProsesUlasanRating_8</bpmn:outgoing>
+    </bpmn:exclusiveGateway>
+    <bpmn:userTask id="ProsesUlasanRating_n7" name="Balas ulasan (1-1000 karakter)">
+      <bpmn:incoming>Flow_ProsesUlasanRating_6</bpmn:incoming>
+      <bpmn:outgoing>Flow_ProsesUlasanRating_12</bpmn:outgoing>
+    </bpmn:userTask>
+    <bpmn:userTask id="ProsesUlasanRating_n8" name="Hapus ulasan">
+      <bpmn:incoming>Flow_ProsesUlasanRating_7</bpmn:incoming>
+      <bpmn:outgoing>Flow_ProsesUlasanRating_13</bpmn:outgoing>
+    </bpmn:userTask>
+    <bpmn:exclusiveGateway id="ProsesUlasanRating_n9" name="Pemilik hapus ulasannya?">
+      <bpmn:incoming>Flow_ProsesUlasanRating_8</bpmn:incoming>
+      <bpmn:outgoing>Flow_ProsesUlasanRating_9</bpmn:outgoing>
+      <bpmn:outgoing>Flow_ProsesUlasanRating_10</bpmn:outgoing>
+    </bpmn:exclusiveGateway>
+    <bpmn:userTask id="ProsesUlasanRating_n10" name="Hapus ulasan sendiri">
+      <bpmn:incoming>Flow_ProsesUlasanRating_9</bpmn:incoming>
+      <bpmn:outgoing>Flow_ProsesUlasanRating_11</bpmn:outgoing>
+    </bpmn:userTask>
+    <bpmn:endEvent id="ProsesUlasanRating_n11" name="Proses ulasan selesai">
+      <bpmn:incoming>Flow_ProsesUlasanRating_10</bpmn:incoming>
+      <bpmn:incoming>Flow_ProsesUlasanRating_11</bpmn:incoming>
+      <bpmn:incoming>Flow_ProsesUlasanRating_12</bpmn:incoming>
+      <bpmn:incoming>Flow_ProsesUlasanRating_13</bpmn:incoming>
+    </bpmn:endEvent>
+    <bpmn:sequenceFlow id="Flow_ProsesUlasanRating_1" sourceRef="ProsesUlasanRating_n1" targetRef="ProsesUlasanRating_n2" />
+    <bpmn:sequenceFlow id="Flow_ProsesUlasanRating_2" sourceRef="ProsesUlasanRating_n2" targetRef="ProsesUlasanRating_n3" />
+    <bpmn:sequenceFlow id="Flow_ProsesUlasanRating_3" name="Ya" sourceRef="ProsesUlasanRating_n3" targetRef="ProsesUlasanRating_n4">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">Ya</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="Flow_ProsesUlasanRating_4" name="Tidak" sourceRef="ProsesUlasanRating_n3" targetRef="ProsesUlasanRating_n5">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">Tidak</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="Flow_ProsesUlasanRating_5" sourceRef="ProsesUlasanRating_n5" targetRef="ProsesUlasanRating_n6" />
+    <bpmn:sequenceFlow id="Flow_ProsesUlasanRating_6" name="Balas" sourceRef="ProsesUlasanRating_n6" targetRef="ProsesUlasanRating_n7">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">Balas</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="Flow_ProsesUlasanRating_7" name="Hapus" sourceRef="ProsesUlasanRating_n6" targetRef="ProsesUlasanRating_n8">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">Hapus</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="Flow_ProsesUlasanRating_8" name="Tidak" sourceRef="ProsesUlasanRating_n6" targetRef="ProsesUlasanRating_n9">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">Tidak</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="Flow_ProsesUlasanRating_9" name="Ya" sourceRef="ProsesUlasanRating_n9" targetRef="ProsesUlasanRating_n10">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">Ya</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="Flow_ProsesUlasanRating_10" name="Tidak" sourceRef="ProsesUlasanRating_n9" targetRef="ProsesUlasanRating_n11">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">Tidak</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="Flow_ProsesUlasanRating_11" sourceRef="ProsesUlasanRating_n10" targetRef="ProsesUlasanRating_n11" />
+    <bpmn:sequenceFlow id="Flow_ProsesUlasanRating_12" sourceRef="ProsesUlasanRating_n7" targetRef="ProsesUlasanRating_n11" />
+    <bpmn:sequenceFlow id="Flow_ProsesUlasanRating_13" sourceRef="ProsesUlasanRating_n8" targetRef="ProsesUlasanRating_n11" />
+  </bpmn:process>
+  <bpmn:process id="Process_ProsesPembatalanRefund" name="6.8 Proses Pembatalan dan Refund" isExecutable="false">
+    <bpmn:laneSet id="LaneSet_ProsesPembatalanRefund">
+      <bpmn:lane id="Lane_ProsesPembatalanRefund_1" name="Pembeli">
+        <bpmn:flowNodeRef>ProsesPembatalanRefund_n1</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>ProsesPembatalanRefund_n3</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>ProsesPembatalanRefund_n5</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>ProsesPembatalanRefund_n6</bpmn:flowNodeRef>
+      </bpmn:lane>
+      <bpmn:lane id="Lane_ProsesPembatalanRefund_2" name="Admin/Owner">
+        <bpmn:flowNodeRef>ProsesPembatalanRefund_n8</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>ProsesPembatalanRefund_n10</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>ProsesPembatalanRefund_n12</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>ProsesPembatalanRefund_n13</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>ProsesPembatalanRefund_n15</bpmn:flowNodeRef>
+      </bpmn:lane>
+      <bpmn:lane id="Lane_ProsesPembatalanRefund_3" name="Sistem">
+        <bpmn:flowNodeRef>ProsesPembatalanRefund_n2</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>ProsesPembatalanRefund_n4</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>ProsesPembatalanRefund_n7</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>ProsesPembatalanRefund_n9</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>ProsesPembatalanRefund_n11</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>ProsesPembatalanRefund_n14</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>ProsesPembatalanRefund_n16</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>ProsesPembatalanRefund_n17</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>ProsesPembatalanRefund_n18</bpmn:flowNodeRef>
+      </bpmn:lane>
+    </bpmn:laneSet>
+    <bpmn:startEvent id="ProsesPembatalanRefund_n1" name="Permintaan pembatalan / ubah status">
+      <bpmn:outgoing>Flow_ProsesPembatalanRefund_1</bpmn:outgoing>
+    </bpmn:startEvent>
+    <bpmn:exclusiveGateway id="ProsesPembatalanRefund_n2" name="Aktor &amp; status pesanan?">
+      <bpmn:incoming>Flow_ProsesPembatalanRefund_1</bpmn:incoming>
+      <bpmn:outgoing>Flow_ProsesPembatalanRefund_2</bpmn:outgoing>
+      <bpmn:outgoing>Flow_ProsesPembatalanRefund_5</bpmn:outgoing>
+      <bpmn:outgoing>Flow_ProsesPembatalanRefund_12</bpmn:outgoing>
+    </bpmn:exclusiveGateway>
+    <bpmn:userTask id="ProsesPembatalanRefund_n3" name="Klik &quot;Batalkan Pesanan&quot; (draft/pending)">
+      <bpmn:incoming>Flow_ProsesPembatalanRefund_2</bpmn:incoming>
+      <bpmn:outgoing>Flow_ProsesPembatalanRefund_3</bpmn:outgoing>
+    </bpmn:userTask>
+    <bpmn:serviceTask id="ProsesPembatalanRefund_n4" name="Status cancelled; pulihkan stok &amp; promo; batal Midtrans">
+      <bpmn:documentation>Validasi kepemilikan &amp; status draft/pending. Pembatalan transaksi Midtrans dilakukan best-effort untuk status pending.</bpmn:documentation>
+      <bpmn:incoming>Flow_ProsesPembatalanRefund_3</bpmn:incoming>
+      <bpmn:outgoing>Flow_ProsesPembatalanRefund_4</bpmn:outgoing>
+    </bpmn:serviceTask>
+    <bpmn:endEvent id="ProsesPembatalanRefund_n5" name="Pesanan dibatalkan (cancelled)">
+      <bpmn:incoming>Flow_ProsesPembatalanRefund_4</bpmn:incoming>
+    </bpmn:endEvent>
+    <bpmn:userTask id="ProsesPembatalanRefund_n6" name="Klik &quot;Ajukan Pembatalan&quot; (paid)">
+      <bpmn:incoming>Flow_ProsesPembatalanRefund_5</bpmn:incoming>
+      <bpmn:outgoing>Flow_ProsesPembatalanRefund_6</bpmn:outgoing>
+    </bpmn:userTask>
+    <bpmn:serviceTask id="ProsesPembatalanRefund_n7" name="Ubah status ke cancel_requested">
+      <bpmn:incoming>Flow_ProsesPembatalanRefund_6</bpmn:incoming>
+      <bpmn:outgoing>Flow_ProsesPembatalanRefund_7</bpmn:outgoing>
+    </bpmn:serviceTask>
+    <bpmn:exclusiveGateway id="ProsesPembatalanRefund_n8" name="Keputusan Admin/Owner?">
+      <bpmn:incoming>Flow_ProsesPembatalanRefund_7</bpmn:incoming>
+      <bpmn:outgoing>Flow_ProsesPembatalanRefund_8</bpmn:outgoing>
+      <bpmn:outgoing>Flow_ProsesPembatalanRefund_10</bpmn:outgoing>
+    </bpmn:exclusiveGateway>
+    <bpmn:serviceTask id="ProsesPembatalanRefund_n9" name="Setuju: cancelled, pulihkan stok &amp; promo, audit">
+      <bpmn:incoming>Flow_ProsesPembatalanRefund_8</bpmn:incoming>
+      <bpmn:outgoing>Flow_ProsesPembatalanRefund_9</bpmn:outgoing>
+    </bpmn:serviceTask>
+    <bpmn:endEvent id="ProsesPembatalanRefund_n10" name="Pembatalan disetujui">
+      <bpmn:incoming>Flow_ProsesPembatalanRefund_9</bpmn:incoming>
+    </bpmn:endEvent>
+    <bpmn:serviceTask id="ProsesPembatalanRefund_n11" name="Tolak: kembalikan status ke paid, audit">
+      <bpmn:incoming>Flow_ProsesPembatalanRefund_10</bpmn:incoming>
+      <bpmn:outgoing>Flow_ProsesPembatalanRefund_11</bpmn:outgoing>
+    </bpmn:serviceTask>
+    <bpmn:endEvent id="ProsesPembatalanRefund_n12" name="Pesanan kembali paid">
+      <bpmn:incoming>Flow_ProsesPembatalanRefund_11</bpmn:incoming>
+    </bpmn:endEvent>
+    <bpmn:userTask id="ProsesPembatalanRefund_n13" name="Admin/Owner ubah status (refunded / returned / dll)">
+      <bpmn:documentation>Transisi diizinkan: draft-&gt;pending/cancelled, pending-&gt;paid/cancelled, paid-&gt;shipped/delivered/cancelled/refunded, shipped-&gt;delivered/returned. Refund dana dilakukan manual oleh Owner di luar sistem.</bpmn:documentation>
+      <bpmn:incoming>Flow_ProsesPembatalanRefund_12</bpmn:incoming>
+      <bpmn:outgoing>Flow_ProsesPembatalanRefund_13</bpmn:outgoing>
+    </bpmn:userTask>
+    <bpmn:serviceTask id="ProsesPembatalanRefund_n14" name="Simpan status (optimistic lock); pulihkan stok &amp; audit">
+      <bpmn:incoming>Flow_ProsesPembatalanRefund_13</bpmn:incoming>
+      <bpmn:outgoing>Flow_ProsesPembatalanRefund_14</bpmn:outgoing>
+    </bpmn:serviceTask>
+    <bpmn:endEvent id="ProsesPembatalanRefund_n15" name="Status final tersimpan">
+      <bpmn:incoming>Flow_ProsesPembatalanRefund_14</bpmn:incoming>
+    </bpmn:endEvent>
+    <bpmn:startEvent id="ProsesPembatalanRefund_n16" name="Timer: cek draft &gt; 30 mnt (tiap 5 mnt)">
+      <bpmn:outgoing>Flow_ProsesPembatalanRefund_15</bpmn:outgoing>
+      <bpmn:timerEventDefinition id="TimerDef_ProsesPembatalanRefund_n16" />
+    </bpmn:startEvent>
+    <bpmn:serviceTask id="ProsesPembatalanRefund_n17" name="Batal otomatis maks 50 draft; pulihkan stok &amp; promo">
+      <bpmn:documentation>Draft tidak difinalisasi &gt; 30 menit diubah ke cancelled, stok &amp; kuota promo dikembalikan, event SSE dikirim.</bpmn:documentation>
+      <bpmn:incoming>Flow_ProsesPembatalanRefund_15</bpmn:incoming>
+      <bpmn:outgoing>Flow_ProsesPembatalanRefund_16</bpmn:outgoing>
+    </bpmn:serviceTask>
+    <bpmn:endEvent id="ProsesPembatalanRefund_n18" name="Draft kedaluwarsa (cancelled)">
+      <bpmn:incoming>Flow_ProsesPembatalanRefund_16</bpmn:incoming>
+    </bpmn:endEvent>
+    <bpmn:sequenceFlow id="Flow_ProsesPembatalanRefund_1" sourceRef="ProsesPembatalanRefund_n1" targetRef="ProsesPembatalanRefund_n2" />
+    <bpmn:sequenceFlow id="Flow_ProsesPembatalanRefund_2" name="Pembeli (draft/pending)" sourceRef="ProsesPembatalanRefund_n2" targetRef="ProsesPembatalanRefund_n3">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">Pembeli (draft/pending)</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="Flow_ProsesPembatalanRefund_3" sourceRef="ProsesPembatalanRefund_n3" targetRef="ProsesPembatalanRefund_n4" />
+    <bpmn:sequenceFlow id="Flow_ProsesPembatalanRefund_4" sourceRef="ProsesPembatalanRefund_n4" targetRef="ProsesPembatalanRefund_n5" />
+    <bpmn:sequenceFlow id="Flow_ProsesPembatalanRefund_5" name="Pembeli (paid)" sourceRef="ProsesPembatalanRefund_n2" targetRef="ProsesPembatalanRefund_n6">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">Pembeli (paid)</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="Flow_ProsesPembatalanRefund_6" sourceRef="ProsesPembatalanRefund_n6" targetRef="ProsesPembatalanRefund_n7" />
+    <bpmn:sequenceFlow id="Flow_ProsesPembatalanRefund_7" sourceRef="ProsesPembatalanRefund_n7" targetRef="ProsesPembatalanRefund_n8" />
+    <bpmn:sequenceFlow id="Flow_ProsesPembatalanRefund_8" name="Setuju" sourceRef="ProsesPembatalanRefund_n8" targetRef="ProsesPembatalanRefund_n9">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">Setuju</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="Flow_ProsesPembatalanRefund_9" sourceRef="ProsesPembatalanRefund_n9" targetRef="ProsesPembatalanRefund_n10" />
+    <bpmn:sequenceFlow id="Flow_ProsesPembatalanRefund_10" name="Tolak" sourceRef="ProsesPembatalanRefund_n8" targetRef="ProsesPembatalanRefund_n11">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">Tolak</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="Flow_ProsesPembatalanRefund_11" sourceRef="ProsesPembatalanRefund_n11" targetRef="ProsesPembatalanRefund_n12" />
+    <bpmn:sequenceFlow id="Flow_ProsesPembatalanRefund_12" name="Admin/Owner" sourceRef="ProsesPembatalanRefund_n2" targetRef="ProsesPembatalanRefund_n13">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">Admin/Owner</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="Flow_ProsesPembatalanRefund_13" sourceRef="ProsesPembatalanRefund_n13" targetRef="ProsesPembatalanRefund_n14" />
+    <bpmn:sequenceFlow id="Flow_ProsesPembatalanRefund_14" sourceRef="ProsesPembatalanRefund_n14" targetRef="ProsesPembatalanRefund_n15" />
+    <bpmn:sequenceFlow id="Flow_ProsesPembatalanRefund_15" sourceRef="ProsesPembatalanRefund_n16" targetRef="ProsesPembatalanRefund_n17" />
+    <bpmn:sequenceFlow id="Flow_ProsesPembatalanRefund_16" sourceRef="ProsesPembatalanRefund_n17" targetRef="ProsesPembatalanRefund_n18" />
+  </bpmn:process>
+  <bpmn:process id="Process_ProsesManajemenPromoBanner" name="6.9 Proses Manajemen Promo dan Banner" isExecutable="false">
+    <bpmn:laneSet id="LaneSet_ProsesManajemenPromoBanner">
+      <bpmn:lane id="Lane_ProsesManajemenPromoBanner_1" name="Owner">
+        <bpmn:flowNodeRef>ProsesManajemenPromoBanner_n1</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>ProsesManajemenPromoBanner_n2</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>ProsesManajemenPromoBanner_n3</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>ProsesManajemenPromoBanner_n7</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>ProsesManajemenPromoBanner_n11</bpmn:flowNodeRef>
+      </bpmn:lane>
+      <bpmn:lane id="Lane_ProsesManajemenPromoBanner_2" name="Sistem">
+        <bpmn:flowNodeRef>ProsesManajemenPromoBanner_n4</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>ProsesManajemenPromoBanner_n5</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>ProsesManajemenPromoBanner_n6</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>ProsesManajemenPromoBanner_n8</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>ProsesManajemenPromoBanner_n9</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>ProsesManajemenPromoBanner_n10</bpmn:flowNodeRef>
+      </bpmn:lane>
+    </bpmn:laneSet>
+    <bpmn:startEvent id="ProsesManajemenPromoBanner_n1" name="Buka tab Pengaturan Toko">
+      <bpmn:outgoing>Flow_ProsesManajemenPromoBanner_1</bpmn:outgoing>
+    </bpmn:startEvent>
+    <bpmn:exclusiveGateway id="ProsesManajemenPromoBanner_n2" name="Bagian yang dikelola?">
+      <bpmn:incoming>Flow_ProsesManajemenPromoBanner_1</bpmn:incoming>
+      <bpmn:outgoing>Flow_ProsesManajemenPromoBanner_2</bpmn:outgoing>
+      <bpmn:outgoing>Flow_ProsesManajemenPromoBanner_3</bpmn:outgoing>
+    </bpmn:exclusiveGateway>
+    <bpmn:exclusiveGateway id="ProsesManajemenPromoBanner_n3" name="Aksi banner?">
+      <bpmn:incoming>Flow_ProsesManajemenPromoBanner_2</bpmn:incoming>
+      <bpmn:outgoing>Flow_ProsesManajemenPromoBanner_4</bpmn:outgoing>
+      <bpmn:outgoing>Flow_ProsesManajemenPromoBanner_5</bpmn:outgoing>
+      <bpmn:outgoing>Flow_ProsesManajemenPromoBanner_6</bpmn:outgoing>
+    </bpmn:exclusiveGateway>
+    <bpmn:serviceTask id="ProsesManajemenPromoBanner_n4" name="Tambah banner (CTA default &quot;Belanja Sekarang&quot;); audit">
+      <bpmn:documentation>Audit create_banner. Banner aktif tampil di hero carousel sesuai urutan.</bpmn:documentation>
+      <bpmn:incoming>Flow_ProsesManajemenPromoBanner_4</bpmn:incoming>
+      <bpmn:outgoing>Flow_ProsesManajemenPromoBanner_10</bpmn:outgoing>
+    </bpmn:serviceTask>
+    <bpmn:serviceTask id="ProsesManajemenPromoBanner_n5" name="Edit banner &amp; bersihkan gambar lama; audit update_banner">
+      <bpmn:incoming>Flow_ProsesManajemenPromoBanner_5</bpmn:incoming>
+      <bpmn:outgoing>Flow_ProsesManajemenPromoBanner_11</bpmn:outgoing>
+    </bpmn:serviceTask>
+    <bpmn:serviceTask id="ProsesManajemenPromoBanner_n6" name="Hapus banner &amp; file gambar; audit delete_banner">
+      <bpmn:incoming>Flow_ProsesManajemenPromoBanner_6</bpmn:incoming>
+      <bpmn:outgoing>Flow_ProsesManajemenPromoBanner_12</bpmn:outgoing>
+    </bpmn:serviceTask>
+    <bpmn:exclusiveGateway id="ProsesManajemenPromoBanner_n7" name="Aksi promo?">
+      <bpmn:incoming>Flow_ProsesManajemenPromoBanner_3</bpmn:incoming>
+      <bpmn:outgoing>Flow_ProsesManajemenPromoBanner_7</bpmn:outgoing>
+      <bpmn:outgoing>Flow_ProsesManajemenPromoBanner_8</bpmn:outgoing>
+      <bpmn:outgoing>Flow_ProsesManajemenPromoBanner_9</bpmn:outgoing>
+    </bpmn:exclusiveGateway>
+    <bpmn:serviceTask id="ProsesManajemenPromoBanner_n8" name="Tambah promo (kode kapital unik, tipe, kuota); audit">
+      <bpmn:documentation>Kode huruf kapital/angka/underscore maks 50, nilai 1-999.999.999, batas maks diskon, min belanja, kuota, periode. Audit create_promo.</bpmn:documentation>
+      <bpmn:incoming>Flow_ProsesManajemenPromoBanner_7</bpmn:incoming>
+      <bpmn:outgoing>Flow_ProsesManajemenPromoBanner_13</bpmn:outgoing>
+    </bpmn:serviceTask>
+    <bpmn:serviceTask id="ProsesManajemenPromoBanner_n9" name="Edit kode promo; audit update_promo">
+      <bpmn:incoming>Flow_ProsesManajemenPromoBanner_8</bpmn:incoming>
+      <bpmn:outgoing>Flow_ProsesManajemenPromoBanner_14</bpmn:outgoing>
+    </bpmn:serviceTask>
+    <bpmn:serviceTask id="ProsesManajemenPromoBanner_n10" name="Hapus kode promo; audit delete_promo">
+      <bpmn:incoming>Flow_ProsesManajemenPromoBanner_9</bpmn:incoming>
+      <bpmn:outgoing>Flow_ProsesManajemenPromoBanner_15</bpmn:outgoing>
+    </bpmn:serviceTask>
+    <bpmn:endEvent id="ProsesManajemenPromoBanner_n11" name="Perubahan tersimpan &amp; tercatat di audit">
+      <bpmn:incoming>Flow_ProsesManajemenPromoBanner_10</bpmn:incoming>
+      <bpmn:incoming>Flow_ProsesManajemenPromoBanner_11</bpmn:incoming>
+      <bpmn:incoming>Flow_ProsesManajemenPromoBanner_12</bpmn:incoming>
+      <bpmn:incoming>Flow_ProsesManajemenPromoBanner_13</bpmn:incoming>
+      <bpmn:incoming>Flow_ProsesManajemenPromoBanner_14</bpmn:incoming>
+      <bpmn:incoming>Flow_ProsesManajemenPromoBanner_15</bpmn:incoming>
+    </bpmn:endEvent>
+    <bpmn:sequenceFlow id="Flow_ProsesManajemenPromoBanner_1" sourceRef="ProsesManajemenPromoBanner_n1" targetRef="ProsesManajemenPromoBanner_n2" />
+    <bpmn:sequenceFlow id="Flow_ProsesManajemenPromoBanner_2" name="Banner" sourceRef="ProsesManajemenPromoBanner_n2" targetRef="ProsesManajemenPromoBanner_n3">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">Banner</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="Flow_ProsesManajemenPromoBanner_3" name="Promo" sourceRef="ProsesManajemenPromoBanner_n2" targetRef="ProsesManajemenPromoBanner_n7">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">Promo</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="Flow_ProsesManajemenPromoBanner_4" name="Tambah" sourceRef="ProsesManajemenPromoBanner_n3" targetRef="ProsesManajemenPromoBanner_n4">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">Tambah</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="Flow_ProsesManajemenPromoBanner_5" name="Edit" sourceRef="ProsesManajemenPromoBanner_n3" targetRef="ProsesManajemenPromoBanner_n5">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">Edit</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="Flow_ProsesManajemenPromoBanner_6" name="Hapus" sourceRef="ProsesManajemenPromoBanner_n3" targetRef="ProsesManajemenPromoBanner_n6">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">Hapus</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="Flow_ProsesManajemenPromoBanner_7" name="Tambah" sourceRef="ProsesManajemenPromoBanner_n7" targetRef="ProsesManajemenPromoBanner_n8">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">Tambah</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="Flow_ProsesManajemenPromoBanner_8" name="Edit" sourceRef="ProsesManajemenPromoBanner_n7" targetRef="ProsesManajemenPromoBanner_n9">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">Edit</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="Flow_ProsesManajemenPromoBanner_9" name="Hapus" sourceRef="ProsesManajemenPromoBanner_n7" targetRef="ProsesManajemenPromoBanner_n10">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">Hapus</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="Flow_ProsesManajemenPromoBanner_10" sourceRef="ProsesManajemenPromoBanner_n4" targetRef="ProsesManajemenPromoBanner_n11" />
+    <bpmn:sequenceFlow id="Flow_ProsesManajemenPromoBanner_11" sourceRef="ProsesManajemenPromoBanner_n5" targetRef="ProsesManajemenPromoBanner_n11" />
+    <bpmn:sequenceFlow id="Flow_ProsesManajemenPromoBanner_12" sourceRef="ProsesManajemenPromoBanner_n6" targetRef="ProsesManajemenPromoBanner_n11" />
+    <bpmn:sequenceFlow id="Flow_ProsesManajemenPromoBanner_13" sourceRef="ProsesManajemenPromoBanner_n8" targetRef="ProsesManajemenPromoBanner_n11" />
+    <bpmn:sequenceFlow id="Flow_ProsesManajemenPromoBanner_14" sourceRef="ProsesManajemenPromoBanner_n9" targetRef="ProsesManajemenPromoBanner_n11" />
+    <bpmn:sequenceFlow id="Flow_ProsesManajemenPromoBanner_15" sourceRef="ProsesManajemenPromoBanner_n10" targetRef="ProsesManajemenPromoBanner_n11" />
+  </bpmn:process>
+  <bpmn:process id="Process_ProsesManajemenAdminAudit" name="6.10 Proses Manajemen Admin dan Audit Log" isExecutable="false">
+    <bpmn:laneSet id="LaneSet_ProsesManajemenAdminAudit">
+      <bpmn:lane id="Lane_ProsesManajemenAdminAudit_1" name="Owner">
+        <bpmn:flowNodeRef>ProsesManajemenAdminAudit_n1</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>ProsesManajemenAdminAudit_n2</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>ProsesManajemenAdminAudit_n3</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>ProsesManajemenAdminAudit_n7</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>ProsesManajemenAdminAudit_n9</bpmn:flowNodeRef>
+      </bpmn:lane>
+      <bpmn:lane id="Lane_ProsesManajemenAdminAudit_2" name="Sistem">
+        <bpmn:flowNodeRef>ProsesManajemenAdminAudit_n4</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>ProsesManajemenAdminAudit_n5</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>ProsesManajemenAdminAudit_n6</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>ProsesManajemenAdminAudit_n8</bpmn:flowNodeRef>
+      </bpmn:lane>
+    </bpmn:laneSet>
+    <bpmn:startEvent id="ProsesManajemenAdminAudit_n1" name="Buka Pengaturan &gt; Admin / Log Aktivitas">
+      <bpmn:outgoing>Flow_ProsesManajemenAdminAudit_1</bpmn:outgoing>
+    </bpmn:startEvent>
+    <bpmn:exclusiveGateway id="ProsesManajemenAdminAudit_n2" name="Bagian yang diakses?">
+      <bpmn:incoming>Flow_ProsesManajemenAdminAudit_1</bpmn:incoming>
+      <bpmn:outgoing>Flow_ProsesManajemenAdminAudit_2</bpmn:outgoing>
+      <bpmn:outgoing>Flow_ProsesManajemenAdminAudit_3</bpmn:outgoing>
+    </bpmn:exclusiveGateway>
+    <bpmn:exclusiveGateway id="ProsesManajemenAdminAudit_n3" name="Aksi manajemen admin?">
+      <bpmn:incoming>Flow_ProsesManajemenAdminAudit_2</bpmn:incoming>
+      <bpmn:outgoing>Flow_ProsesManajemenAdminAudit_4</bpmn:outgoing>
+      <bpmn:outgoing>Flow_ProsesManajemenAdminAudit_5</bpmn:outgoing>
+      <bpmn:outgoing>Flow_ProsesManajemenAdminAudit_6</bpmn:outgoing>
+    </bpmn:exclusiveGateway>
+    <bpmn:serviceTask id="ProsesManajemenAdminAudit_n4" name="Undang admin (baru + link 48 jam / promosi); audit">
+      <bpmn:documentation>Email baru: akun belum terverifikasi + undangan 48 jam. Email user belum verifikasi: promosi + undangan. User terverifikasi: langsung promosi. Audit create_admin.</bpmn:documentation>
+      <bpmn:incoming>Flow_ProsesManajemenAdminAudit_4</bpmn:incoming>
+      <bpmn:outgoing>Flow_ProsesManajemenAdminAudit_8</bpmn:outgoing>
+    </bpmn:serviceTask>
+    <bpmn:serviceTask id="ProsesManajemenAdminAudit_n5" name="Ubah nama admin; audit update_admin_name">
+      <bpmn:incoming>Flow_ProsesManajemenAdminAudit_5</bpmn:incoming>
+      <bpmn:outgoing>Flow_ProsesManajemenAdminAudit_9</bpmn:outgoing>
+    </bpmn:serviceTask>
+    <bpmn:serviceTask id="ProsesManajemenAdminAudit_n6" name="Ubah role admin &lt;-&gt; user; cabut sesi &amp; SSE; audit">
+      <bpmn:documentation>Ditolak untuk diri sendiri atau owner. Naikkan token_version, cabut sesi, putus SSE. Audit create_admin / delete_admin.</bpmn:documentation>
+      <bpmn:incoming>Flow_ProsesManajemenAdminAudit_6</bpmn:incoming>
+      <bpmn:outgoing>Flow_ProsesManajemenAdminAudit_10</bpmn:outgoing>
+    </bpmn:serviceTask>
+    <bpmn:userTask id="ProsesManajemenAdminAudit_n7" name="Pilih filter entity_type &amp; halaman audit">
+      <bpmn:incoming>Flow_ProsesManajemenAdminAudit_3</bpmn:incoming>
+      <bpmn:outgoing>Flow_ProsesManajemenAdminAudit_7</bpmn:outgoing>
+    </bpmn:userTask>
+    <bpmn:serviceTask id="ProsesManajemenAdminAudit_n8" name="Validasi filter; tampilkan log 5 kolom + pagination">
+      <bpmn:documentation>Filter valid: semua, order, product, admin, promo, banner (case-insensitive). Bawaan 50/halaman (maks 100); 20/halaman di UI.</bpmn:documentation>
+      <bpmn:incoming>Flow_ProsesManajemenAdminAudit_7</bpmn:incoming>
+      <bpmn:outgoing>Flow_ProsesManajemenAdminAudit_11</bpmn:outgoing>
+    </bpmn:serviceTask>
+    <bpmn:endEvent id="ProsesManajemenAdminAudit_n9" name="Selesai">
+      <bpmn:incoming>Flow_ProsesManajemenAdminAudit_8</bpmn:incoming>
+      <bpmn:incoming>Flow_ProsesManajemenAdminAudit_9</bpmn:incoming>
+      <bpmn:incoming>Flow_ProsesManajemenAdminAudit_10</bpmn:incoming>
+      <bpmn:incoming>Flow_ProsesManajemenAdminAudit_11</bpmn:incoming>
+    </bpmn:endEvent>
+    <bpmn:sequenceFlow id="Flow_ProsesManajemenAdminAudit_1" sourceRef="ProsesManajemenAdminAudit_n1" targetRef="ProsesManajemenAdminAudit_n2" />
+    <bpmn:sequenceFlow id="Flow_ProsesManajemenAdminAudit_2" name="Manajemen Admin" sourceRef="ProsesManajemenAdminAudit_n2" targetRef="ProsesManajemenAdminAudit_n3">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">Manajemen Admin</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="Flow_ProsesManajemenAdminAudit_3" name="Log Aktivitas" sourceRef="ProsesManajemenAdminAudit_n2" targetRef="ProsesManajemenAdminAudit_n7">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">Log Aktivitas</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="Flow_ProsesManajemenAdminAudit_4" name="Undang" sourceRef="ProsesManajemenAdminAudit_n3" targetRef="ProsesManajemenAdminAudit_n4">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">Undang</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="Flow_ProsesManajemenAdminAudit_5" name="Ubah nama" sourceRef="ProsesManajemenAdminAudit_n3" targetRef="ProsesManajemenAdminAudit_n5">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">Ubah nama</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="Flow_ProsesManajemenAdminAudit_6" name="Ubah role" sourceRef="ProsesManajemenAdminAudit_n3" targetRef="ProsesManajemenAdminAudit_n6">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">Ubah role</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="Flow_ProsesManajemenAdminAudit_7" sourceRef="ProsesManajemenAdminAudit_n7" targetRef="ProsesManajemenAdminAudit_n8" />
+    <bpmn:sequenceFlow id="Flow_ProsesManajemenAdminAudit_8" sourceRef="ProsesManajemenAdminAudit_n4" targetRef="ProsesManajemenAdminAudit_n9" />
+    <bpmn:sequenceFlow id="Flow_ProsesManajemenAdminAudit_9" sourceRef="ProsesManajemenAdminAudit_n5" targetRef="ProsesManajemenAdminAudit_n9" />
+    <bpmn:sequenceFlow id="Flow_ProsesManajemenAdminAudit_10" sourceRef="ProsesManajemenAdminAudit_n6" targetRef="ProsesManajemenAdminAudit_n9" />
+    <bpmn:sequenceFlow id="Flow_ProsesManajemenAdminAudit_11" sourceRef="ProsesManajemenAdminAudit_n8" targetRef="ProsesManajemenAdminAudit_n9" />
+  </bpmn:process>
+  <bpmndi:BPMNDiagram id="BPMNDiagram_DapoerDjawa">
+    <bpmndi:BPMNPlane id="BPMNPlane_DapoerDjawa" bpmnElement="Collaboration_DapoerDjawa">
+      <bpmndi:BPMNShape id="Participant_ProsesPemesanan_di" bpmnElement="Participant_ProsesPemesanan" isHorizontal="true">
+        <dc:Bounds x="160" y="80" width="3070" height="750" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Lane_ProsesPemesanan_1_di" bpmnElement="Lane_ProsesPemesanan_1" isHorizontal="true">
+        <dc:Bounds x="190" y="80" width="3040" height="375" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Lane_ProsesPemesanan_2_di" bpmnElement="Lane_ProsesPemesanan_2" isHorizontal="true">
+        <dc:Bounds x="190" y="455" width="3040" height="375" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="ProsesPemesanan_n1_di" bpmnElement="ProsesPemesanan_n1">
+        <dc:Bounds x="302" y="174" width="36" height="36" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="264" y="216" width="112" height="32" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="ProsesPemesanan_n2_di" bpmnElement="ProsesPemesanan_n2">
+        <dc:Bounds x="498" y="152" width="144" height="80" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="ProsesPemesanan_n3_di" bpmnElement="ProsesPemesanan_n3" isMarkerVisible="true">
+        <dc:Bounds x="795" y="542" width="50" height="50" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="762" y="504" width="116" height="32" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="ProsesPemesanan_n4_di" bpmnElement="ProsesPemesanan_n4">
+        <dc:Bounds x="748" y="672" width="144" height="80" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="ProsesPemesanan_n5_di" bpmnElement="ProsesPemesanan_n5">
+        <dc:Bounds x="998" y="527" width="144" height="80" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="ProsesPemesanan_n6_di" bpmnElement="ProsesPemesanan_n6" isMarkerVisible="true">
+        <dc:Bounds x="1295" y="167" width="50" height="50" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="1265" y="143" width="110" height="18" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="ProsesPemesanan_n7_di" bpmnElement="ProsesPemesanan_n7">
+        <dc:Bounds x="1552" y="174" width="36" height="36" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="1518" y="216" width="104" height="18" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="ProsesPemesanan_n8_di" bpmnElement="ProsesPemesanan_n8">
+        <dc:Bounds x="1498" y="297" width="144" height="80" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="ProsesPemesanan_n9_di" bpmnElement="ProsesPemesanan_n9">
+        <dc:Bounds x="1748" y="527" width="144" height="80" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="ProsesPemesanan_n10_di" bpmnElement="ProsesPemesanan_n10">
+        <dc:Bounds x="1998" y="152" width="144" height="80" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="ProsesPemesanan_n11_di" bpmnElement="ProsesPemesanan_n11">
+        <dc:Bounds x="2248" y="527" width="144" height="80" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="ProsesPemesanan_n12_di" bpmnElement="ProsesPemesanan_n12" isMarkerVisible="true">
+        <dc:Bounds x="2545" y="542" width="50" height="50" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="2512" y="504" width="116" height="32" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="ProsesPemesanan_n13_di" bpmnElement="ProsesPemesanan_n13">
+        <dc:Bounds x="2748" y="527" width="144" height="80" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="ProsesPemesanan_n14_di" bpmnElement="ProsesPemesanan_n14">
+        <dc:Bounds x="3052" y="174" width="36" height="36" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="3015" y="216" width="110" height="18" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="ProsesPemesanan_n15_di" bpmnElement="ProsesPemesanan_n15">
+        <dc:Bounds x="2748" y="672" width="144" height="80" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="ProsesPemesanan_n16_di" bpmnElement="ProsesPemesanan_n16">
+        <dc:Bounds x="3052" y="319" width="36" height="36" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="3014" y="361" width="112" height="32" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Participant_ProsesPembayaran_di" bpmnElement="Participant_ProsesPembayaran" isHorizontal="true">
+        <dc:Bounds x="160" y="920" width="2570" height="1125" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Lane_ProsesPembayaran_1_di" bpmnElement="Lane_ProsesPembayaran_1" isHorizontal="true">
+        <dc:Bounds x="190" y="920" width="2540" height="375" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Lane_ProsesPembayaran_2_di" bpmnElement="Lane_ProsesPembayaran_2" isHorizontal="true">
+        <dc:Bounds x="190" y="1295" width="2540" height="520" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Lane_ProsesPembayaran_3_di" bpmnElement="Lane_ProsesPembayaran_3" isHorizontal="true">
+        <dc:Bounds x="190" y="1815" width="2540" height="230" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="ProsesPembayaran_n1_di" bpmnElement="ProsesPembayaran_n1">
+        <dc:Bounds x="302" y="1014" width="36" height="36" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="264" y="1056" width="112" height="32" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="ProsesPembayaran_n2_di" bpmnElement="ProsesPembayaran_n2">
+        <dc:Bounds x="498" y="992" width="144" height="80" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="ProsesPembayaran_n3_di" bpmnElement="ProsesPembayaran_n3">
+        <dc:Bounds x="748" y="1367" width="144" height="80" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="ProsesPembayaran_n4_di" bpmnElement="ProsesPembayaran_n4" isMarkerVisible="true">
+        <dc:Bounds x="1045" y="1382" width="50" height="50" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="1012" y="1358" width="116" height="18" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="ProsesPembayaran_n5_di" bpmnElement="ProsesPembayaran_n5">
+        <dc:Bounds x="1248" y="1367" width="144" height="80" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="ProsesPembayaran_n6_di" bpmnElement="ProsesPembayaran_n6">
+        <dc:Bounds x="1552" y="1014" width="36" height="36" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="1514" y="1056" width="112" height="32" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="ProsesPembayaran_n7_di" bpmnElement="ProsesPembayaran_n7">
+        <dc:Bounds x="1248" y="1512" width="144" height="80" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="ProsesPembayaran_n8_di" bpmnElement="ProsesPembayaran_n8">
+        <dc:Bounds x="1498" y="1887" width="144" height="80" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="ProsesPembayaran_n9_di" bpmnElement="ProsesPembayaran_n9" isMarkerVisible="true">
+        <dc:Bounds x="1795" y="1527" width="50" height="50" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="1762" y="1583" width="116" height="32" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="ProsesPembayaran_n10_di" bpmnElement="ProsesPembayaran_n10">
+        <dc:Bounds x="2052" y="1389" width="36" height="36" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="2014" y="1431" width="112" height="46" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="ProsesPembayaran_n11_di" bpmnElement="ProsesPembayaran_n11" isMarkerVisible="true">
+        <dc:Bounds x="2045" y="1527" width="50" height="50" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="2012" y="1583" width="116" height="18" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="ProsesPembayaran_n12_di" bpmnElement="ProsesPembayaran_n12">
+        <dc:Bounds x="2248" y="1367" width="144" height="80" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="ProsesPembayaran_n13_di" bpmnElement="ProsesPembayaran_n13">
+        <dc:Bounds x="2552" y="1014" width="36" height="36" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="2514" y="1056" width="112" height="32" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="ProsesPembayaran_n14_di" bpmnElement="ProsesPembayaran_n14">
+        <dc:Bounds x="2248" y="1512" width="144" height="80" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="ProsesPembayaran_n15_di" bpmnElement="ProsesPembayaran_n15">
+        <dc:Bounds x="2552" y="1159" width="36" height="36" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="2514" y="1201" width="112" height="46" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="ProsesPembayaran_n16_di" bpmnElement="ProsesPembayaran_n16">
+        <dc:Bounds x="2248" y="1657" width="144" height="80" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="ProsesPembayaran_n17_di" bpmnElement="ProsesPembayaran_n17">
+        <dc:Bounds x="2552" y="1679" width="36" height="36" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="2514" y="1721" width="112" height="32" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Participant_ProsesPengiriman_di" bpmnElement="Participant_ProsesPengiriman" isHorizontal="true">
+        <dc:Bounds x="160" y="2135" width="2820" height="980" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Lane_ProsesPengiriman_1_di" bpmnElement="Lane_ProsesPengiriman_1" isHorizontal="true">
+        <dc:Bounds x="190" y="2135" width="2790" height="230" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Lane_ProsesPengiriman_2_di" bpmnElement="Lane_ProsesPengiriman_2" isHorizontal="true">
+        <dc:Bounds x="190" y="2365" width="2790" height="520" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Lane_ProsesPengiriman_3_di" bpmnElement="Lane_ProsesPengiriman_3" isHorizontal="true">
+        <dc:Bounds x="190" y="2885" width="2790" height="230" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="ProsesPengiriman_n1_di" bpmnElement="ProsesPengiriman_n1">
+        <dc:Bounds x="302" y="2229" width="36" height="36" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="264" y="2271" width="112" height="46" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="ProsesPengiriman_n2_di" bpmnElement="ProsesPengiriman_n2">
+        <dc:Bounds x="498" y="2437" width="144" height="80" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="ProsesPengiriman_n3_di" bpmnElement="ProsesPengiriman_n3" isMarkerVisible="true">
+        <dc:Bounds x="795" y="2452" width="50" height="50" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="768" y="2508" width="104" height="18" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="ProsesPengiriman_n4_di" bpmnElement="ProsesPengiriman_n4">
+        <dc:Bounds x="1052" y="2229" width="36" height="36" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="1014" y="2271" width="112" height="32" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="ProsesPengiriman_n5_di" bpmnElement="ProsesPengiriman_n5">
+        <dc:Bounds x="998" y="2437" width="144" height="80" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="ProsesPengiriman_n6_di" bpmnElement="ProsesPengiriman_n6">
+        <dc:Bounds x="1248" y="2957" width="144" height="80" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="ProsesPengiriman_n7_di" bpmnElement="ProsesPengiriman_n7" isMarkerVisible="true">
+        <dc:Bounds x="1545" y="2972" width="50" height="50" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="1512" y="3028" width="116" height="32" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="ProsesPengiriman_n8_di" bpmnElement="ProsesPengiriman_n8">
+        <dc:Bounds x="1748" y="2437" width="144" height="80" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="ProsesPengiriman_n9_di" bpmnElement="ProsesPengiriman_n9">
+        <dc:Bounds x="2052" y="2229" width="36" height="36" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="2014" y="2271" width="112" height="32" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="ProsesPengiriman_n10_di" bpmnElement="ProsesPengiriman_n10">
+        <dc:Bounds x="1748" y="2582" width="144" height="80" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="ProsesPengiriman_n11_di" bpmnElement="ProsesPengiriman_n11" isMarkerVisible="true">
+        <dc:Bounds x="2045" y="2597" width="50" height="50" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="2012" y="2653" width="116" height="32" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="ProsesPengiriman_n12_di" bpmnElement="ProsesPengiriman_n12">
+        <dc:Bounds x="2248" y="2207" width="144" height="80" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="ProsesPengiriman_n13_di" bpmnElement="ProsesPengiriman_n13" isMarkerVisible="true">
+        <dc:Bounds x="2295" y="2597" width="50" height="50" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="2262" y="2653" width="116" height="18" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="ProsesPengiriman_n14_di" bpmnElement="ProsesPengiriman_n14">
+        <dc:Bounds x="2498" y="2437" width="144" height="80" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="ProsesPengiriman_n15_di" bpmnElement="ProsesPengiriman_n15">
+        <dc:Bounds x="2498" y="2582" width="144" height="80" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="ProsesPengiriman_n16_di" bpmnElement="ProsesPengiriman_n16">
+        <dc:Bounds x="2498" y="2727" width="144" height="80" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="ProsesPengiriman_n17_di" bpmnElement="ProsesPengiriman_n17">
+        <dc:Bounds x="2802" y="2459" width="36" height="36" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="2764" y="2501" width="112" height="32" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="ProsesPengiriman_n18_di" bpmnElement="ProsesPengiriman_n18">
+        <dc:Bounds x="2802" y="2229" width="36" height="36" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="2764" y="2271" width="112" height="32" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="ProsesPengiriman_n19_di" bpmnElement="ProsesPengiriman_n19">
+        <dc:Bounds x="2802" y="2749" width="36" height="36" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="2764" y="2791" width="112" height="32" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Participant_ProsesFpGrowth_di" bpmnElement="Participant_ProsesFpGrowth" isHorizontal="true">
+        <dc:Bounds x="160" y="3205" width="2820" height="605" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Lane_ProsesFpGrowth_1_di" bpmnElement="Lane_ProsesFpGrowth_1" isHorizontal="true">
+        <dc:Bounds x="190" y="3205" width="2790" height="230" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Lane_ProsesFpGrowth_2_di" bpmnElement="Lane_ProsesFpGrowth_2" isHorizontal="true">
+        <dc:Bounds x="190" y="3435" width="2790" height="375" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="ProsesFpGrowth_n1_di" bpmnElement="ProsesFpGrowth_n1">
+        <dc:Bounds x="302" y="3299" width="36" height="36" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="264" y="3341" width="112" height="46" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="ProsesFpGrowth_n2_di" bpmnElement="ProsesFpGrowth_n2">
+        <dc:Bounds x="498" y="3277" width="144" height="80" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="ProsesFpGrowth_n3_di" bpmnElement="ProsesFpGrowth_n3">
+        <dc:Bounds x="748" y="3507" width="144" height="80" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="ProsesFpGrowth_n4_di" bpmnElement="ProsesFpGrowth_n4" isMarkerVisible="true">
+        <dc:Bounds x="1045" y="3522" width="50" height="50" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="1012" y="3578" width="116" height="18" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="ProsesFpGrowth_n5_di" bpmnElement="ProsesFpGrowth_n5">
+        <dc:Bounds x="1302" y="3299" width="36" height="36" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="1264" y="3341" width="112" height="32" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="ProsesFpGrowth_n6_di" bpmnElement="ProsesFpGrowth_n6">
+        <dc:Bounds x="1248" y="3507" width="144" height="80" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="ProsesFpGrowth_n7_di" bpmnElement="ProsesFpGrowth_n7" isMarkerVisible="true">
+        <dc:Bounds x="1545" y="3522" width="50" height="50" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="1512" y="3484" width="116" height="32" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="ProsesFpGrowth_n8_di" bpmnElement="ProsesFpGrowth_n8">
+        <dc:Bounds x="1748" y="3507" width="144" height="80" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="ProsesFpGrowth_n9_di" bpmnElement="ProsesFpGrowth_n9">
+        <dc:Bounds x="2052" y="3299" width="36" height="36" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="2014" y="3341" width="112" height="32" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="ProsesFpGrowth_n10_di" bpmnElement="ProsesFpGrowth_n10">
+        <dc:Bounds x="1748" y="3652" width="144" height="80" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="ProsesFpGrowth_n11_di" bpmnElement="ProsesFpGrowth_n11">
+        <dc:Bounds x="1998" y="3652" width="144" height="80" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="ProsesFpGrowth_n12_di" bpmnElement="ProsesFpGrowth_n12">
+        <dc:Bounds x="2248" y="3652" width="144" height="80" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="ProsesFpGrowth_n13_di" bpmnElement="ProsesFpGrowth_n13">
+        <dc:Bounds x="2498" y="3277" width="144" height="80" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="ProsesFpGrowth_n14_di" bpmnElement="ProsesFpGrowth_n14">
+        <dc:Bounds x="2802" y="3299" width="36" height="36" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="2764" y="3341" width="112" height="46" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Participant_ProsesManajemenProduk_di" bpmnElement="Participant_ProsesManajemenProduk" isHorizontal="true">
+        <dc:Bounds x="160" y="3900" width="1320" height="1040" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Lane_ProsesManajemenProduk_1_di" bpmnElement="Lane_ProsesManajemenProduk_1" isHorizontal="true">
+        <dc:Bounds x="190" y="3900" width="1290" height="520" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Lane_ProsesManajemenProduk_2_di" bpmnElement="Lane_ProsesManajemenProduk_2" isHorizontal="true">
+        <dc:Bounds x="190" y="4420" width="1290" height="520" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="ProsesManajemenProduk_n1_di" bpmnElement="ProsesManajemenProduk_n1">
+        <dc:Bounds x="302" y="3994" width="36" height="36" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="264" y="4036" width="112" height="32" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="ProsesManajemenProduk_n2_di" bpmnElement="ProsesManajemenProduk_n2" isMarkerVisible="true">
+        <dc:Bounds x="545" y="3987" width="50" height="50" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="512" y="3963" width="116" height="18" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="ProsesManajemenProduk_n3_di" bpmnElement="ProsesManajemenProduk_n3">
+        <dc:Bounds x="748" y="3972" width="144" height="80" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="ProsesManajemenProduk_n4_di" bpmnElement="ProsesManajemenProduk_n4">
+        <dc:Bounds x="748" y="4117" width="144" height="80" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="ProsesManajemenProduk_n5_di" bpmnElement="ProsesManajemenProduk_n5">
+        <dc:Bounds x="748" y="4262" width="144" height="80" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="ProsesManajemenProduk_n6_di" bpmnElement="ProsesManajemenProduk_n6">
+        <dc:Bounds x="998" y="4492" width="144" height="80" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="ProsesManajemenProduk_n7_di" bpmnElement="ProsesManajemenProduk_n7">
+        <dc:Bounds x="998" y="4637" width="144" height="80" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="ProsesManajemenProduk_n8_di" bpmnElement="ProsesManajemenProduk_n8">
+        <dc:Bounds x="998" y="4782" width="144" height="80" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="ProsesManajemenProduk_n9_di" bpmnElement="ProsesManajemenProduk_n9">
+        <dc:Bounds x="1302" y="4139" width="36" height="36" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="1264" y="4181" width="112" height="32" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Participant_ProsesRegistrasiAutentikasi_di" bpmnElement="Participant_ProsesRegistrasiAutentikasi" isHorizontal="true">
+        <dc:Bounds x="160" y="5030" width="2320" height="1475" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Lane_ProsesRegistrasiAutentikasi_1_di" bpmnElement="Lane_ProsesRegistrasiAutentikasi_1" isHorizontal="true">
+        <dc:Bounds x="190" y="5030" width="2290" height="665" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Lane_ProsesRegistrasiAutentikasi_2_di" bpmnElement="Lane_ProsesRegistrasiAutentikasi_2" isHorizontal="true">
+        <dc:Bounds x="190" y="5695" width="2290" height="810" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="ProsesRegistrasiAutentikasi_n1_di" bpmnElement="ProsesRegistrasiAutentikasi_n1">
+        <dc:Bounds x="302" y="5269" width="36" height="36" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="264" y="5311" width="112" height="32" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="ProsesRegistrasiAutentikasi_n2_di" bpmnElement="ProsesRegistrasiAutentikasi_n2" isMarkerVisible="true">
+        <dc:Bounds x="545" y="5262" width="50" height="50" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="512" y="5224" width="116" height="32" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="ProsesRegistrasiAutentikasi_n3_di" bpmnElement="ProsesRegistrasiAutentikasi_n3">
+        <dc:Bounds x="748" y="5102" width="144" height="80" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="ProsesRegistrasiAutentikasi_n4_di" bpmnElement="ProsesRegistrasiAutentikasi_n4" isMarkerVisible="true">
+        <dc:Bounds x="1045" y="5782" width="50" height="50" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="1012" y="5744" width="116" height="32" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="ProsesRegistrasiAutentikasi_n5_di" bpmnElement="ProsesRegistrasiAutentikasi_n5">
+        <dc:Bounds x="1302" y="5124" width="36" height="36" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="1264" y="5166" width="112" height="32" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="ProsesRegistrasiAutentikasi_n6_di" bpmnElement="ProsesRegistrasiAutentikasi_n6">
+        <dc:Bounds x="1248" y="5767" width="144" height="80" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="ProsesRegistrasiAutentikasi_n7_di" bpmnElement="ProsesRegistrasiAutentikasi_n7">
+        <dc:Bounds x="1498" y="5102" width="144" height="80" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="ProsesRegistrasiAutentikasi_n8_di" bpmnElement="ProsesRegistrasiAutentikasi_n8" isMarkerVisible="true">
+        <dc:Bounds x="1795" y="5782" width="50" height="50" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="1762" y="5744" width="116" height="32" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="ProsesRegistrasiAutentikasi_n9_di" bpmnElement="ProsesRegistrasiAutentikasi_n9">
+        <dc:Bounds x="1748" y="5912" width="144" height="80" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="ProsesRegistrasiAutentikasi_n10_di" bpmnElement="ProsesRegistrasiAutentikasi_n10">
+        <dc:Bounds x="1998" y="5767" width="144" height="80" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="ProsesRegistrasiAutentikasi_n11_di" bpmnElement="ProsesRegistrasiAutentikasi_n11">
+        <dc:Bounds x="2302" y="5124" width="36" height="36" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="2264" y="5166" width="112" height="32" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="ProsesRegistrasiAutentikasi_n12_di" bpmnElement="ProsesRegistrasiAutentikasi_n12">
+        <dc:Bounds x="748" y="5247" width="144" height="80" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="ProsesRegistrasiAutentikasi_n13_di" bpmnElement="ProsesRegistrasiAutentikasi_n13">
+        <dc:Bounds x="998" y="6057" width="144" height="80" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="ProsesRegistrasiAutentikasi_n14_di" bpmnElement="ProsesRegistrasiAutentikasi_n14" isMarkerVisible="true">
+        <dc:Bounds x="1295" y="6072" width="50" height="50" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="1262" y="6048" width="116" height="18" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="ProsesRegistrasiAutentikasi_n15_di" bpmnElement="ProsesRegistrasiAutentikasi_n15">
+        <dc:Bounds x="1552" y="5269" width="36" height="36" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="1522" y="5311" width="97" height="18" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="ProsesRegistrasiAutentikasi_n16_di" bpmnElement="ProsesRegistrasiAutentikasi_n16">
+        <dc:Bounds x="1498" y="6057" width="144" height="80" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="ProsesRegistrasiAutentikasi_n17_di" bpmnElement="ProsesRegistrasiAutentikasi_n17">
+        <dc:Bounds x="1802" y="5269" width="36" height="36" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="1764" y="5311" width="112" height="18" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="ProsesRegistrasiAutentikasi_n18_di" bpmnElement="ProsesRegistrasiAutentikasi_n18">
+        <dc:Bounds x="748" y="5392" width="144" height="80" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="ProsesRegistrasiAutentikasi_n19_di" bpmnElement="ProsesRegistrasiAutentikasi_n19">
+        <dc:Bounds x="998" y="6202" width="144" height="80" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="ProsesRegistrasiAutentikasi_n20_di" bpmnElement="ProsesRegistrasiAutentikasi_n20">
+        <dc:Bounds x="1248" y="5392" width="144" height="80" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="ProsesRegistrasiAutentikasi_n21_di" bpmnElement="ProsesRegistrasiAutentikasi_n21">
+        <dc:Bounds x="1498" y="6202" width="144" height="80" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="ProsesRegistrasiAutentikasi_n22_di" bpmnElement="ProsesRegistrasiAutentikasi_n22">
+        <dc:Bounds x="1802" y="5414" width="36" height="36" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="1764" y="5456" width="112" height="32" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="ProsesRegistrasiAutentikasi_n23_di" bpmnElement="ProsesRegistrasiAutentikasi_n23">
+        <dc:Bounds x="748" y="5537" width="144" height="80" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="ProsesRegistrasiAutentikasi_n24_di" bpmnElement="ProsesRegistrasiAutentikasi_n24">
+        <dc:Bounds x="998" y="6347" width="144" height="80" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="ProsesRegistrasiAutentikasi_n25_di" bpmnElement="ProsesRegistrasiAutentikasi_n25">
+        <dc:Bounds x="1302" y="5559" width="36" height="36" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="1264" y="5601" width="112" height="32" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Participant_ProsesUlasanRating_di" bpmnElement="Participant_ProsesUlasanRating" isHorizontal="true">
+        <dc:Bounds x="160" y="6595" width="2070" height="835" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Lane_ProsesUlasanRating_1_di" bpmnElement="Lane_ProsesUlasanRating_1" isHorizontal="true">
+        <dc:Bounds x="190" y="6595" width="2040" height="230" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Lane_ProsesUlasanRating_2_di" bpmnElement="Lane_ProsesUlasanRating_2" isHorizontal="true">
+        <dc:Bounds x="190" y="6825" width="2040" height="230" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Lane_ProsesUlasanRating_3_di" bpmnElement="Lane_ProsesUlasanRating_3" isHorizontal="true">
+        <dc:Bounds x="190" y="7055" width="2040" height="375" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="ProsesUlasanRating_n1_di" bpmnElement="ProsesUlasanRating_n1">
+        <dc:Bounds x="302" y="6689" width="36" height="36" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="264" y="6731" width="112" height="32" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="ProsesUlasanRating_n2_di" bpmnElement="ProsesUlasanRating_n2">
+        <dc:Bounds x="498" y="6667" width="144" height="80" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="ProsesUlasanRating_n3_di" bpmnElement="ProsesUlasanRating_n3" isMarkerVisible="true">
+        <dc:Bounds x="795" y="6912" width="50" height="50" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="762" y="6968" width="116" height="32" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="ProsesUlasanRating_n4_di" bpmnElement="ProsesUlasanRating_n4">
+        <dc:Bounds x="1052" y="6689" width="36" height="36" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="1014" y="6731" width="112" height="32" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="ProsesUlasanRating_n5_di" bpmnElement="ProsesUlasanRating_n5">
+        <dc:Bounds x="998" y="6897" width="144" height="80" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="ProsesUlasanRating_n6_di" bpmnElement="ProsesUlasanRating_n6" isMarkerVisible="true">
+        <dc:Bounds x="1295" y="7142" width="50" height="50" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="1262" y="7198" width="116" height="32" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="ProsesUlasanRating_n7_di" bpmnElement="ProsesUlasanRating_n7">
+        <dc:Bounds x="1498" y="7127" width="144" height="80" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="ProsesUlasanRating_n8_di" bpmnElement="ProsesUlasanRating_n8">
+        <dc:Bounds x="1498" y="7272" width="144" height="80" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="ProsesUlasanRating_n9_di" bpmnElement="ProsesUlasanRating_n9" isMarkerVisible="true">
+        <dc:Bounds x="1545" y="6682" width="50" height="50" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="1512" y="6738" width="116" height="32" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="ProsesUlasanRating_n10_di" bpmnElement="ProsesUlasanRating_n10">
+        <dc:Bounds x="1748" y="6667" width="144" height="80" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="ProsesUlasanRating_n11_di" bpmnElement="ProsesUlasanRating_n11">
+        <dc:Bounds x="2052" y="6689" width="36" height="36" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="2014" y="6731" width="112" height="32" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Participant_ProsesPembatalanRefund_di" bpmnElement="Participant_ProsesPembatalanRefund" isHorizontal="true">
+        <dc:Bounds x="160" y="7520" width="2570" height="1270" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Lane_ProsesPembatalanRefund_1_di" bpmnElement="Lane_ProsesPembatalanRefund_1" isHorizontal="true">
+        <dc:Bounds x="190" y="7520" width="2540" height="375" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Lane_ProsesPembatalanRefund_2_di" bpmnElement="Lane_ProsesPembatalanRefund_2" isHorizontal="true">
+        <dc:Bounds x="190" y="7895" width="2540" height="375" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Lane_ProsesPembatalanRefund_3_di" bpmnElement="Lane_ProsesPembatalanRefund_3" isHorizontal="true">
+        <dc:Bounds x="190" y="8270" width="2540" height="520" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="ProsesPembatalanRefund_n1_di" bpmnElement="ProsesPembatalanRefund_n1">
+        <dc:Bounds x="302" y="7614" width="36" height="36" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="264" y="7656" width="112" height="46" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="ProsesPembatalanRefund_n2_di" bpmnElement="ProsesPembatalanRefund_n2" isMarkerVisible="true">
+        <dc:Bounds x="545" y="8357" width="50" height="50" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="512" y="8413" width="116" height="32" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="ProsesPembatalanRefund_n3_di" bpmnElement="ProsesPembatalanRefund_n3">
+        <dc:Bounds x="748" y="7592" width="144" height="80" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="ProsesPembatalanRefund_n4_di" bpmnElement="ProsesPembatalanRefund_n4">
+        <dc:Bounds x="998" y="8342" width="144" height="80" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="ProsesPembatalanRefund_n5_di" bpmnElement="ProsesPembatalanRefund_n5">
+        <dc:Bounds x="1302" y="7614" width="36" height="36" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="1264" y="7656" width="112" height="46" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="ProsesPembatalanRefund_n6_di" bpmnElement="ProsesPembatalanRefund_n6">
+        <dc:Bounds x="748" y="7737" width="144" height="80" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="ProsesPembatalanRefund_n7_di" bpmnElement="ProsesPembatalanRefund_n7">
+        <dc:Bounds x="998" y="8487" width="144" height="80" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="ProsesPembatalanRefund_n8_di" bpmnElement="ProsesPembatalanRefund_n8" isMarkerVisible="true">
+        <dc:Bounds x="1295" y="7982" width="50" height="50" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="1262" y="7944" width="116" height="32" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="ProsesPembatalanRefund_n9_di" bpmnElement="ProsesPembatalanRefund_n9">
+        <dc:Bounds x="1498" y="8342" width="144" height="80" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="ProsesPembatalanRefund_n10_di" bpmnElement="ProsesPembatalanRefund_n10">
+        <dc:Bounds x="1802" y="7989" width="36" height="36" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="1764" y="8031" width="112" height="32" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="ProsesPembatalanRefund_n11_di" bpmnElement="ProsesPembatalanRefund_n11">
+        <dc:Bounds x="1498" y="8487" width="144" height="80" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="ProsesPembatalanRefund_n12_di" bpmnElement="ProsesPembatalanRefund_n12">
+        <dc:Bounds x="1802" y="8134" width="36" height="36" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="1764" y="8176" width="112" height="32" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="ProsesPembatalanRefund_n13_di" bpmnElement="ProsesPembatalanRefund_n13">
+        <dc:Bounds x="748" y="7967" width="144" height="80" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="ProsesPembatalanRefund_n14_di" bpmnElement="ProsesPembatalanRefund_n14">
+        <dc:Bounds x="998" y="8632" width="144" height="80" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="ProsesPembatalanRefund_n15_di" bpmnElement="ProsesPembatalanRefund_n15">
+        <dc:Bounds x="1302" y="8134" width="36" height="36" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="1264" y="8176" width="112" height="32" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="ProsesPembatalanRefund_n16_di" bpmnElement="ProsesPembatalanRefund_n16">
+        <dc:Bounds x="2052" y="8364" width="36" height="36" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="2014" y="8406" width="112" height="46" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="ProsesPembatalanRefund_n17_di" bpmnElement="ProsesPembatalanRefund_n17">
+        <dc:Bounds x="2248" y="8342" width="144" height="80" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="ProsesPembatalanRefund_n18_di" bpmnElement="ProsesPembatalanRefund_n18">
+        <dc:Bounds x="2552" y="8364" width="36" height="36" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="2514" y="8406" width="112" height="32" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Participant_ProsesManajemenPromoBanner_di" bpmnElement="Participant_ProsesManajemenPromoBanner" isHorizontal="true">
+        <dc:Bounds x="160" y="8880" width="1820" height="895" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Lane_ProsesManajemenPromoBanner_1_di" bpmnElement="Lane_ProsesManajemenPromoBanner_1" isHorizontal="true">
+        <dc:Bounds x="190" y="8880" width="1790" height="375" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Lane_ProsesManajemenPromoBanner_2_di" bpmnElement="Lane_ProsesManajemenPromoBanner_2" isHorizontal="true">
+        <dc:Bounds x="190" y="9255" width="1790" height="520" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="ProsesManajemenPromoBanner_n1_di" bpmnElement="ProsesManajemenPromoBanner_n1">
+        <dc:Bounds x="302" y="8974" width="36" height="36" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="264" y="9016" width="112" height="32" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="ProsesManajemenPromoBanner_n2_di" bpmnElement="ProsesManajemenPromoBanner_n2" isMarkerVisible="true">
+        <dc:Bounds x="545" y="8967" width="50" height="50" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="512" y="8929" width="116" height="32" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="ProsesManajemenPromoBanner_n3_di" bpmnElement="ProsesManajemenPromoBanner_n3" isMarkerVisible="true">
+        <dc:Bounds x="795" y="8967" width="50" height="50" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="775" y="8943" width="90" height="18" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="ProsesManajemenPromoBanner_n4_di" bpmnElement="ProsesManajemenPromoBanner_n4">
+        <dc:Bounds x="998" y="9327" width="144" height="80" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="ProsesManajemenPromoBanner_n5_di" bpmnElement="ProsesManajemenPromoBanner_n5">
+        <dc:Bounds x="998" y="9472" width="144" height="80" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="ProsesManajemenPromoBanner_n6_di" bpmnElement="ProsesManajemenPromoBanner_n6">
+        <dc:Bounds x="998" y="9617" width="144" height="80" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="ProsesManajemenPromoBanner_n7_di" bpmnElement="ProsesManajemenPromoBanner_n7" isMarkerVisible="true">
+        <dc:Bounds x="1295" y="9112" width="50" height="50" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="1279" y="9088" width="83" height="18" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="ProsesManajemenPromoBanner_n8_di" bpmnElement="ProsesManajemenPromoBanner_n8">
+        <dc:Bounds x="1498" y="9327" width="144" height="80" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="ProsesManajemenPromoBanner_n9_di" bpmnElement="ProsesManajemenPromoBanner_n9">
+        <dc:Bounds x="1498" y="9472" width="144" height="80" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="ProsesManajemenPromoBanner_n10_di" bpmnElement="ProsesManajemenPromoBanner_n10">
+        <dc:Bounds x="1498" y="9617" width="144" height="80" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="ProsesManajemenPromoBanner_n11_di" bpmnElement="ProsesManajemenPromoBanner_n11">
+        <dc:Bounds x="1802" y="8974" width="36" height="36" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="1764" y="9016" width="112" height="46" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Participant_ProsesManajemenAdminAudit_di" bpmnElement="Participant_ProsesManajemenAdminAudit" isHorizontal="true">
+        <dc:Bounds x="160" y="9865" width="1820" height="895" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Lane_ProsesManajemenAdminAudit_1_di" bpmnElement="Lane_ProsesManajemenAdminAudit_1" isHorizontal="true">
+        <dc:Bounds x="190" y="9865" width="1790" height="375" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Lane_ProsesManajemenAdminAudit_2_di" bpmnElement="Lane_ProsesManajemenAdminAudit_2" isHorizontal="true">
+        <dc:Bounds x="190" y="10240" width="1790" height="520" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="ProsesManajemenAdminAudit_n1_di" bpmnElement="ProsesManajemenAdminAudit_n1">
+        <dc:Bounds x="302" y="9959" width="36" height="36" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="264" y="10001" width="112" height="46" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="ProsesManajemenAdminAudit_n2_di" bpmnElement="ProsesManajemenAdminAudit_n2" isMarkerVisible="true">
+        <dc:Bounds x="545" y="9952" width="50" height="50" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="512" y="9914" width="116" height="32" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="ProsesManajemenAdminAudit_n3_di" bpmnElement="ProsesManajemenAdminAudit_n3" isMarkerVisible="true">
+        <dc:Bounds x="795" y="9952" width="50" height="50" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="762" y="9914" width="116" height="32" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="ProsesManajemenAdminAudit_n4_di" bpmnElement="ProsesManajemenAdminAudit_n4">
+        <dc:Bounds x="998" y="10312" width="144" height="80" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="ProsesManajemenAdminAudit_n5_di" bpmnElement="ProsesManajemenAdminAudit_n5">
+        <dc:Bounds x="998" y="10457" width="144" height="80" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="ProsesManajemenAdminAudit_n6_di" bpmnElement="ProsesManajemenAdminAudit_n6">
+        <dc:Bounds x="998" y="10602" width="144" height="80" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="ProsesManajemenAdminAudit_n7_di" bpmnElement="ProsesManajemenAdminAudit_n7">
+        <dc:Bounds x="1248" y="10082" width="144" height="80" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="ProsesManajemenAdminAudit_n8_di" bpmnElement="ProsesManajemenAdminAudit_n8">
+        <dc:Bounds x="1498" y="10457" width="144" height="80" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="ProsesManajemenAdminAudit_n9_di" bpmnElement="ProsesManajemenAdminAudit_n9">
+        <dc:Bounds x="1802" y="9959" width="36" height="36" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="1792" y="10001" width="56" height="18" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNEdge id="Flow_ProsesPemesanan_1_di" bpmnElement="Flow_ProsesPemesanan_1">
+        <di:waypoint x="338" y="192" />
+        <di:waypoint x="498" y="192" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_ProsesPemesanan_2_di" bpmnElement="Flow_ProsesPemesanan_2">
+        <di:waypoint x="642" y="192" />
+        <di:waypoint x="695" y="192" />
+        <di:waypoint x="695" y="567" />
+        <di:waypoint x="795" y="567" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_ProsesPemesanan_3_di" bpmnElement="Flow_ProsesPemesanan_3">
+        <di:waypoint x="820" y="592" />
+        <di:waypoint x="820" y="672" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="826" y="623" width="42" height="18" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_ProsesPemesanan_4_di" bpmnElement="Flow_ProsesPemesanan_4">
+        <di:waypoint x="748" y="712" />
+        <di:waypoint x="570" y="712" />
+        <di:waypoint x="570" y="232" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="576" y="463" width="83" height="18" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_ProsesPemesanan_5_di" bpmnElement="Flow_ProsesPemesanan_5">
+        <di:waypoint x="845" y="567" />
+        <di:waypoint x="998" y="567" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="906" y="545" width="32" height="18" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_ProsesPemesanan_6_di" bpmnElement="Flow_ProsesPemesanan_6">
+        <di:waypoint x="1142" y="567" />
+        <di:waypoint x="1195" y="567" />
+        <di:waypoint x="1195" y="192" />
+        <di:waypoint x="1295" y="192" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_ProsesPemesanan_7_di" bpmnElement="Flow_ProsesPemesanan_7">
+        <di:waypoint x="1345" y="192" />
+        <di:waypoint x="1552" y="192" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="1428" y="170" width="42" height="18" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_ProsesPemesanan_8_di" bpmnElement="Flow_ProsesPemesanan_8">
+        <di:waypoint x="1320" y="217" />
+        <di:waypoint x="1320" y="337" />
+        <di:waypoint x="1498" y="337" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="1393" y="315" width="32" height="18" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_ProsesPemesanan_9_di" bpmnElement="Flow_ProsesPemesanan_9">
+        <di:waypoint x="1642" y="337" />
+        <di:waypoint x="1695" y="337" />
+        <di:waypoint x="1695" y="567" />
+        <di:waypoint x="1748" y="567" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_ProsesPemesanan_10_di" bpmnElement="Flow_ProsesPemesanan_10">
+        <di:waypoint x="1892" y="567" />
+        <di:waypoint x="1945" y="567" />
+        <di:waypoint x="1945" y="192" />
+        <di:waypoint x="1998" y="192" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_ProsesPemesanan_11_di" bpmnElement="Flow_ProsesPemesanan_11">
+        <di:waypoint x="2142" y="192" />
+        <di:waypoint x="2195" y="192" />
+        <di:waypoint x="2195" y="567" />
+        <di:waypoint x="2248" y="567" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_ProsesPemesanan_12_di" bpmnElement="Flow_ProsesPemesanan_12">
+        <di:waypoint x="2392" y="567" />
+        <di:waypoint x="2545" y="567" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_ProsesPemesanan_13_di" bpmnElement="Flow_ProsesPemesanan_13">
+        <di:waypoint x="2595" y="567" />
+        <di:waypoint x="2748" y="567" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="2651" y="545" width="42" height="18" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_ProsesPemesanan_14_di" bpmnElement="Flow_ProsesPemesanan_14">
+        <di:waypoint x="2892" y="567" />
+        <di:waypoint x="2945" y="567" />
+        <di:waypoint x="2945" y="192" />
+        <di:waypoint x="3052" y="192" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_ProsesPemesanan_15_di" bpmnElement="Flow_ProsesPemesanan_15">
+        <di:waypoint x="2570" y="592" />
+        <di:waypoint x="2570" y="712" />
+        <di:waypoint x="2748" y="712" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="2643" y="690" width="32" height="18" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_ProsesPemesanan_16_di" bpmnElement="Flow_ProsesPemesanan_16">
+        <di:waypoint x="2892" y="712" />
+        <di:waypoint x="2945" y="712" />
+        <di:waypoint x="2945" y="337" />
+        <di:waypoint x="3052" y="337" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_ProsesPembayaran_1_di" bpmnElement="Flow_ProsesPembayaran_1">
+        <di:waypoint x="338" y="1032" />
+        <di:waypoint x="498" y="1032" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_ProsesPembayaran_2_di" bpmnElement="Flow_ProsesPembayaran_2">
+        <di:waypoint x="642" y="1032" />
+        <di:waypoint x="695" y="1032" />
+        <di:waypoint x="695" y="1407" />
+        <di:waypoint x="748" y="1407" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_ProsesPembayaran_3_di" bpmnElement="Flow_ProsesPembayaran_3">
+        <di:waypoint x="892" y="1407" />
+        <di:waypoint x="1045" y="1407" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_ProsesPembayaran_4_di" bpmnElement="Flow_ProsesPembayaran_4">
+        <di:waypoint x="1095" y="1407" />
+        <di:waypoint x="1248" y="1407" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="1156" y="1385" width="32" height="18" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_ProsesPembayaran_5_di" bpmnElement="Flow_ProsesPembayaran_5">
+        <di:waypoint x="1392" y="1407" />
+        <di:waypoint x="1445" y="1407" />
+        <di:waypoint x="1445" y="1032" />
+        <di:waypoint x="1552" y="1032" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_ProsesPembayaran_6_di" bpmnElement="Flow_ProsesPembayaran_6">
+        <di:waypoint x="1070" y="1432" />
+        <di:waypoint x="1070" y="1552" />
+        <di:waypoint x="1248" y="1552" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="1138" y="1530" width="42" height="18" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_ProsesPembayaran_7_di" bpmnElement="Flow_ProsesPembayaran_7">
+        <di:waypoint x="1392" y="1552" />
+        <di:waypoint x="1445" y="1552" />
+        <di:waypoint x="1445" y="1927" />
+        <di:waypoint x="1498" y="1927" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_ProsesPembayaran_8_di" bpmnElement="Flow_ProsesPembayaran_8">
+        <di:waypoint x="1642" y="1927" />
+        <di:waypoint x="1695" y="1927" />
+        <di:waypoint x="1695" y="1552" />
+        <di:waypoint x="1795" y="1552" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_ProsesPembayaran_9_di" bpmnElement="Flow_ProsesPembayaran_9">
+        <di:waypoint x="1820" y="1527" />
+        <di:waypoint x="1820" y="1407" />
+        <di:waypoint x="2052" y="1407" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="1915" y="1385" width="42" height="18" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_ProsesPembayaran_10_di" bpmnElement="Flow_ProsesPembayaran_10">
+        <di:waypoint x="1845" y="1552" />
+        <di:waypoint x="2045" y="1552" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="1929" y="1530" width="32" height="18" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_ProsesPembayaran_11_di" bpmnElement="Flow_ProsesPembayaran_11">
+        <di:waypoint x="2095" y="1552" />
+        <di:waypoint x="2195" y="1552" />
+        <di:waypoint x="2195" y="1407" />
+        <di:waypoint x="2248" y="1407" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="2201" y="1464" width="118" height="32" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_ProsesPembayaran_12_di" bpmnElement="Flow_ProsesPembayaran_12">
+        <di:waypoint x="2392" y="1407" />
+        <di:waypoint x="2445" y="1407" />
+        <di:waypoint x="2445" y="1032" />
+        <di:waypoint x="2552" y="1032" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_ProsesPembayaran_13_di" bpmnElement="Flow_ProsesPembayaran_13">
+        <di:waypoint x="2095" y="1552" />
+        <di:waypoint x="2248" y="1552" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="2113" y="1516" width="118" height="32" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_ProsesPembayaran_14_di" bpmnElement="Flow_ProsesPembayaran_14">
+        <di:waypoint x="2392" y="1552" />
+        <di:waypoint x="2445" y="1552" />
+        <di:waypoint x="2445" y="1177" />
+        <di:waypoint x="2552" y="1177" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_ProsesPembayaran_15_di" bpmnElement="Flow_ProsesPembayaran_15">
+        <di:waypoint x="2095" y="1552" />
+        <di:waypoint x="2195" y="1552" />
+        <di:waypoint x="2195" y="1697" />
+        <di:waypoint x="2248" y="1697" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="2201" y="1609" width="118" height="32" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_ProsesPembayaran_16_di" bpmnElement="Flow_ProsesPembayaran_16">
+        <di:waypoint x="2392" y="1697" />
+        <di:waypoint x="2552" y="1697" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_ProsesPengiriman_1_di" bpmnElement="Flow_ProsesPengiriman_1">
+        <di:waypoint x="338" y="2247" />
+        <di:waypoint x="445" y="2247" />
+        <di:waypoint x="445" y="2477" />
+        <di:waypoint x="498" y="2477" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_ProsesPengiriman_2_di" bpmnElement="Flow_ProsesPengiriman_2">
+        <di:waypoint x="642" y="2477" />
+        <di:waypoint x="795" y="2477" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_ProsesPengiriman_3_di" bpmnElement="Flow_ProsesPengiriman_3">
+        <di:waypoint x="845" y="2477" />
+        <di:waypoint x="945" y="2477" />
+        <di:waypoint x="945" y="2247" />
+        <di:waypoint x="1052" y="2247" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="978" y="2225" width="42" height="18" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_ProsesPengiriman_4_di" bpmnElement="Flow_ProsesPengiriman_4">
+        <di:waypoint x="845" y="2477" />
+        <di:waypoint x="998" y="2477" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="906" y="2455" width="32" height="18" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_ProsesPengiriman_5_di" bpmnElement="Flow_ProsesPengiriman_5">
+        <di:waypoint x="1142" y="2477" />
+        <di:waypoint x="1195" y="2477" />
+        <di:waypoint x="1195" y="2997" />
+        <di:waypoint x="1248" y="2997" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_ProsesPengiriman_6_di" bpmnElement="Flow_ProsesPengiriman_6">
+        <di:waypoint x="1392" y="2997" />
+        <di:waypoint x="1545" y="2997" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_ProsesPengiriman_7_di" bpmnElement="Flow_ProsesPengiriman_7">
+        <di:waypoint x="1595" y="2997" />
+        <di:waypoint x="1695" y="2997" />
+        <di:waypoint x="1695" y="2477" />
+        <di:waypoint x="1748" y="2477" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="1701" y="2455" width="42" height="18" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_ProsesPengiriman_8_di" bpmnElement="Flow_ProsesPengiriman_8">
+        <di:waypoint x="1892" y="2477" />
+        <di:waypoint x="1945" y="2477" />
+        <di:waypoint x="1945" y="2247" />
+        <di:waypoint x="2052" y="2247" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_ProsesPengiriman_9_di" bpmnElement="Flow_ProsesPengiriman_9">
+        <di:waypoint x="1595" y="2997" />
+        <di:waypoint x="1695" y="2997" />
+        <di:waypoint x="1695" y="2622" />
+        <di:waypoint x="1748" y="2622" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="1706" y="2600" width="32" height="18" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_ProsesPengiriman_10_di" bpmnElement="Flow_ProsesPengiriman_10">
+        <di:waypoint x="1892" y="2622" />
+        <di:waypoint x="2045" y="2622" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_ProsesPengiriman_11_di" bpmnElement="Flow_ProsesPengiriman_11">
+        <di:waypoint x="2095" y="2622" />
+        <di:waypoint x="2195" y="2622" />
+        <di:waypoint x="2195" y="2247" />
+        <di:waypoint x="2248" y="2247" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="2201" y="2225" width="42" height="18" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_ProsesPengiriman_12_di" bpmnElement="Flow_ProsesPengiriman_12">
+        <di:waypoint x="2392" y="2247" />
+        <di:waypoint x="2802" y="2247" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_ProsesPengiriman_13_di" bpmnElement="Flow_ProsesPengiriman_13">
+        <di:waypoint x="2095" y="2622" />
+        <di:waypoint x="2295" y="2622" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="2179" y="2600" width="32" height="18" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_ProsesPengiriman_14_di" bpmnElement="Flow_ProsesPengiriman_14">
+        <di:waypoint x="2345" y="2622" />
+        <di:waypoint x="2445" y="2622" />
+        <di:waypoint x="2445" y="2477" />
+        <di:waypoint x="2498" y="2477" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="2451" y="2534" width="118" height="32" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_ProsesPengiriman_15_di" bpmnElement="Flow_ProsesPengiriman_15">
+        <di:waypoint x="2642" y="2477" />
+        <di:waypoint x="2802" y="2477" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_ProsesPengiriman_16_di" bpmnElement="Flow_ProsesPengiriman_16">
+        <di:waypoint x="2345" y="2622" />
+        <di:waypoint x="2498" y="2622" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="2387" y="2600" width="70" height="18" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_ProsesPengiriman_17_di" bpmnElement="Flow_ProsesPengiriman_17">
+        <di:waypoint x="2642" y="2622" />
+        <di:waypoint x="2695" y="2622" />
+        <di:waypoint x="2695" y="2247" />
+        <di:waypoint x="2802" y="2247" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_ProsesPengiriman_18_di" bpmnElement="Flow_ProsesPengiriman_18">
+        <di:waypoint x="2345" y="2622" />
+        <di:waypoint x="2445" y="2622" />
+        <di:waypoint x="2445" y="2767" />
+        <di:waypoint x="2498" y="2767" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="2451" y="2679" width="118" height="32" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_ProsesPengiriman_19_di" bpmnElement="Flow_ProsesPengiriman_19">
+        <di:waypoint x="2642" y="2767" />
+        <di:waypoint x="2802" y="2767" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_ProsesFpGrowth_1_di" bpmnElement="Flow_ProsesFpGrowth_1">
+        <di:waypoint x="338" y="3317" />
+        <di:waypoint x="498" y="3317" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_ProsesFpGrowth_2_di" bpmnElement="Flow_ProsesFpGrowth_2">
+        <di:waypoint x="642" y="3317" />
+        <di:waypoint x="695" y="3317" />
+        <di:waypoint x="695" y="3547" />
+        <di:waypoint x="748" y="3547" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_ProsesFpGrowth_3_di" bpmnElement="Flow_ProsesFpGrowth_3">
+        <di:waypoint x="892" y="3547" />
+        <di:waypoint x="1045" y="3547" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_ProsesFpGrowth_4_di" bpmnElement="Flow_ProsesFpGrowth_4">
+        <di:waypoint x="1095" y="3547" />
+        <di:waypoint x="1195" y="3547" />
+        <di:waypoint x="1195" y="3317" />
+        <di:waypoint x="1302" y="3317" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="1228" y="3295" width="42" height="18" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_ProsesFpGrowth_5_di" bpmnElement="Flow_ProsesFpGrowth_5">
+        <di:waypoint x="1095" y="3547" />
+        <di:waypoint x="1248" y="3547" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="1156" y="3525" width="32" height="18" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_ProsesFpGrowth_6_di" bpmnElement="Flow_ProsesFpGrowth_6">
+        <di:waypoint x="1392" y="3547" />
+        <di:waypoint x="1545" y="3547" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_ProsesFpGrowth_7_di" bpmnElement="Flow_ProsesFpGrowth_7">
+        <di:waypoint x="1595" y="3547" />
+        <di:waypoint x="1748" y="3547" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="1651" y="3525" width="42" height="18" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_ProsesFpGrowth_8_di" bpmnElement="Flow_ProsesFpGrowth_8">
+        <di:waypoint x="1892" y="3547" />
+        <di:waypoint x="1945" y="3547" />
+        <di:waypoint x="1945" y="3317" />
+        <di:waypoint x="2052" y="3317" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_ProsesFpGrowth_9_di" bpmnElement="Flow_ProsesFpGrowth_9">
+        <di:waypoint x="1570" y="3572" />
+        <di:waypoint x="1570" y="3692" />
+        <di:waypoint x="1748" y="3692" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="1643" y="3670" width="32" height="18" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_ProsesFpGrowth_10_di" bpmnElement="Flow_ProsesFpGrowth_10">
+        <di:waypoint x="1892" y="3692" />
+        <di:waypoint x="1998" y="3692" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_ProsesFpGrowth_11_di" bpmnElement="Flow_ProsesFpGrowth_11">
+        <di:waypoint x="2142" y="3692" />
+        <di:waypoint x="2248" y="3692" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_ProsesFpGrowth_12_di" bpmnElement="Flow_ProsesFpGrowth_12">
+        <di:waypoint x="2392" y="3692" />
+        <di:waypoint x="2445" y="3692" />
+        <di:waypoint x="2445" y="3317" />
+        <di:waypoint x="2498" y="3317" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_ProsesFpGrowth_13_di" bpmnElement="Flow_ProsesFpGrowth_13">
+        <di:waypoint x="2642" y="3317" />
+        <di:waypoint x="2802" y="3317" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_ProsesManajemenProduk_1_di" bpmnElement="Flow_ProsesManajemenProduk_1">
+        <di:waypoint x="338" y="4012" />
+        <di:waypoint x="545" y="4012" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_ProsesManajemenProduk_2_di" bpmnElement="Flow_ProsesManajemenProduk_2">
+        <di:waypoint x="595" y="4012" />
+        <di:waypoint x="748" y="4012" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="648" y="3990" width="49" height="18" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_ProsesManajemenProduk_3_di" bpmnElement="Flow_ProsesManajemenProduk_3">
+        <di:waypoint x="595" y="4012" />
+        <di:waypoint x="695" y="4012" />
+        <di:waypoint x="695" y="4157" />
+        <di:waypoint x="748" y="4157" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="704" y="4135" width="36" height="18" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_ProsesManajemenProduk_4_di" bpmnElement="Flow_ProsesManajemenProduk_4">
+        <di:waypoint x="595" y="4012" />
+        <di:waypoint x="695" y="4012" />
+        <di:waypoint x="695" y="4302" />
+        <di:waypoint x="748" y="4302" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="701" y="4280" width="42" height="18" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_ProsesManajemenProduk_5_di" bpmnElement="Flow_ProsesManajemenProduk_5">
+        <di:waypoint x="892" y="4012" />
+        <di:waypoint x="929" y="4012" />
+        <di:waypoint x="929" y="4532" />
+        <di:waypoint x="998" y="4532" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_ProsesManajemenProduk_6_di" bpmnElement="Flow_ProsesManajemenProduk_6">
+        <di:waypoint x="892" y="4157" />
+        <di:waypoint x="945" y="4157" />
+        <di:waypoint x="945" y="4677" />
+        <di:waypoint x="998" y="4677" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_ProsesManajemenProduk_7_di" bpmnElement="Flow_ProsesManajemenProduk_7">
+        <di:waypoint x="892" y="4302" />
+        <di:waypoint x="961" y="4302" />
+        <di:waypoint x="961" y="4822" />
+        <di:waypoint x="998" y="4822" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_ProsesManajemenProduk_8_di" bpmnElement="Flow_ProsesManajemenProduk_8">
+        <di:waypoint x="1142" y="4532" />
+        <di:waypoint x="1179" y="4532" />
+        <di:waypoint x="1179" y="4157" />
+        <di:waypoint x="1302" y="4157" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_ProsesManajemenProduk_9_di" bpmnElement="Flow_ProsesManajemenProduk_9">
+        <di:waypoint x="1142" y="4677" />
+        <di:waypoint x="1195" y="4677" />
+        <di:waypoint x="1195" y="4157" />
+        <di:waypoint x="1302" y="4157" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_ProsesManajemenProduk_10_di" bpmnElement="Flow_ProsesManajemenProduk_10">
+        <di:waypoint x="1142" y="4822" />
+        <di:waypoint x="1211" y="4822" />
+        <di:waypoint x="1211" y="4157" />
+        <di:waypoint x="1302" y="4157" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_ProsesRegistrasiAutentikasi_1_di" bpmnElement="Flow_ProsesRegistrasiAutentikasi_1">
+        <di:waypoint x="338" y="5287" />
+        <di:waypoint x="545" y="5287" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_ProsesRegistrasiAutentikasi_2_di" bpmnElement="Flow_ProsesRegistrasiAutentikasi_2">
+        <di:waypoint x="595" y="5287" />
+        <di:waypoint x="695" y="5287" />
+        <di:waypoint x="695" y="5142" />
+        <di:waypoint x="748" y="5142" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="701" y="5206" width="49" height="18" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_ProsesRegistrasiAutentikasi_3_di" bpmnElement="Flow_ProsesRegistrasiAutentikasi_3">
+        <di:waypoint x="595" y="5287" />
+        <di:waypoint x="748" y="5287" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="651" y="5265" width="42" height="18" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_ProsesRegistrasiAutentikasi_4_di" bpmnElement="Flow_ProsesRegistrasiAutentikasi_4">
+        <di:waypoint x="595" y="5287" />
+        <di:waypoint x="695" y="5287" />
+        <di:waypoint x="695" y="5432" />
+        <di:waypoint x="748" y="5432" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="701" y="5351" width="97" height="18" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_ProsesRegistrasiAutentikasi_5_di" bpmnElement="Flow_ProsesRegistrasiAutentikasi_5">
+        <di:waypoint x="595" y="5287" />
+        <di:waypoint x="695" y="5287" />
+        <di:waypoint x="695" y="5577" />
+        <di:waypoint x="748" y="5577" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="585" y="5423" width="104" height="18" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_ProsesRegistrasiAutentikasi_6_di" bpmnElement="Flow_ProsesRegistrasiAutentikasi_6">
+        <di:waypoint x="892" y="5142" />
+        <di:waypoint x="921" y="5142" />
+        <di:waypoint x="921" y="5807" />
+        <di:waypoint x="1045" y="5807" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_ProsesRegistrasiAutentikasi_7_di" bpmnElement="Flow_ProsesRegistrasiAutentikasi_7">
+        <di:waypoint x="1095" y="5807" />
+        <di:waypoint x="1175" y="5807" />
+        <di:waypoint x="1175" y="5142" />
+        <di:waypoint x="1302" y="5142" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="1218" y="5120" width="42" height="18" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_ProsesRegistrasiAutentikasi_8_di" bpmnElement="Flow_ProsesRegistrasiAutentikasi_8">
+        <di:waypoint x="1095" y="5807" />
+        <di:waypoint x="1248" y="5807" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="1156" y="5785" width="32" height="18" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_ProsesRegistrasiAutentikasi_9_di" bpmnElement="Flow_ProsesRegistrasiAutentikasi_9">
+        <di:waypoint x="1392" y="5807" />
+        <di:waypoint x="1421" y="5807" />
+        <di:waypoint x="1421" y="5142" />
+        <di:waypoint x="1498" y="5142" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_ProsesRegistrasiAutentikasi_10_di" bpmnElement="Flow_ProsesRegistrasiAutentikasi_10">
+        <di:waypoint x="1642" y="5142" />
+        <di:waypoint x="1679" y="5142" />
+        <di:waypoint x="1679" y="5807" />
+        <di:waypoint x="1795" y="5807" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_ProsesRegistrasiAutentikasi_11_di" bpmnElement="Flow_ProsesRegistrasiAutentikasi_11">
+        <di:waypoint x="1820" y="5832" />
+        <di:waypoint x="1820" y="5912" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="1826" y="5863" width="42" height="18" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_ProsesRegistrasiAutentikasi_12_di" bpmnElement="Flow_ProsesRegistrasiAutentikasi_12">
+        <di:waypoint x="1748" y="5952" />
+        <di:waypoint x="1677" y="5952" />
+        <di:waypoint x="1677" y="5206" />
+        <di:waypoint x="1570" y="5206" />
+        <di:waypoint x="1570" y="5182" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="1565" y="5184" width="118" height="18" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_ProsesRegistrasiAutentikasi_13_di" bpmnElement="Flow_ProsesRegistrasiAutentikasi_13">
+        <di:waypoint x="1845" y="5807" />
+        <di:waypoint x="1998" y="5807" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="1906" y="5785" width="32" height="18" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_ProsesRegistrasiAutentikasi_14_di" bpmnElement="Flow_ProsesRegistrasiAutentikasi_14">
+        <di:waypoint x="2142" y="5807" />
+        <di:waypoint x="2195" y="5807" />
+        <di:waypoint x="2195" y="5142" />
+        <di:waypoint x="2302" y="5142" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_ProsesRegistrasiAutentikasi_15_di" bpmnElement="Flow_ProsesRegistrasiAutentikasi_15">
+        <di:waypoint x="892" y="5287" />
+        <di:waypoint x="937" y="5287" />
+        <di:waypoint x="937" y="6097" />
+        <di:waypoint x="998" y="6097" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_ProsesRegistrasiAutentikasi_16_di" bpmnElement="Flow_ProsesRegistrasiAutentikasi_16">
+        <di:waypoint x="1142" y="6097" />
+        <di:waypoint x="1295" y="6097" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_ProsesRegistrasiAutentikasi_17_di" bpmnElement="Flow_ProsesRegistrasiAutentikasi_17">
+        <di:waypoint x="1345" y="6097" />
+        <di:waypoint x="1437" y="6097" />
+        <di:waypoint x="1437" y="5287" />
+        <di:waypoint x="1552" y="5287" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="1474" y="5265" width="42" height="18" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_ProsesRegistrasiAutentikasi_18_di" bpmnElement="Flow_ProsesRegistrasiAutentikasi_18">
+        <di:waypoint x="1345" y="6097" />
+        <di:waypoint x="1498" y="6097" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="1406" y="6075" width="32" height="18" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_ProsesRegistrasiAutentikasi_19_di" bpmnElement="Flow_ProsesRegistrasiAutentikasi_19">
+        <di:waypoint x="1642" y="6097" />
+        <di:waypoint x="1711" y="6097" />
+        <di:waypoint x="1711" y="5287" />
+        <di:waypoint x="1802" y="5287" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_ProsesRegistrasiAutentikasi_20_di" bpmnElement="Flow_ProsesRegistrasiAutentikasi_20">
+        <di:waypoint x="892" y="5432" />
+        <di:waypoint x="953" y="5432" />
+        <di:waypoint x="953" y="6242" />
+        <di:waypoint x="998" y="6242" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_ProsesRegistrasiAutentikasi_21_di" bpmnElement="Flow_ProsesRegistrasiAutentikasi_21">
+        <di:waypoint x="1142" y="6242" />
+        <di:waypoint x="1203" y="6242" />
+        <di:waypoint x="1203" y="5432" />
+        <di:waypoint x="1248" y="5432" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_ProsesRegistrasiAutentikasi_22_di" bpmnElement="Flow_ProsesRegistrasiAutentikasi_22">
+        <di:waypoint x="1392" y="5432" />
+        <di:waypoint x="1453" y="5432" />
+        <di:waypoint x="1453" y="6242" />
+        <di:waypoint x="1498" y="6242" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_ProsesRegistrasiAutentikasi_23_di" bpmnElement="Flow_ProsesRegistrasiAutentikasi_23">
+        <di:waypoint x="1642" y="6242" />
+        <di:waypoint x="1695" y="6242" />
+        <di:waypoint x="1695" y="5432" />
+        <di:waypoint x="1802" y="5432" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_ProsesRegistrasiAutentikasi_24_di" bpmnElement="Flow_ProsesRegistrasiAutentikasi_24">
+        <di:waypoint x="892" y="5577" />
+        <di:waypoint x="969" y="5577" />
+        <di:waypoint x="969" y="6387" />
+        <di:waypoint x="998" y="6387" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_ProsesRegistrasiAutentikasi_25_di" bpmnElement="Flow_ProsesRegistrasiAutentikasi_25">
+        <di:waypoint x="1142" y="6387" />
+        <di:waypoint x="1219" y="6387" />
+        <di:waypoint x="1219" y="5577" />
+        <di:waypoint x="1302" y="5577" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_ProsesUlasanRating_1_di" bpmnElement="Flow_ProsesUlasanRating_1">
+        <di:waypoint x="338" y="6707" />
+        <di:waypoint x="498" y="6707" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_ProsesUlasanRating_2_di" bpmnElement="Flow_ProsesUlasanRating_2">
+        <di:waypoint x="642" y="6707" />
+        <di:waypoint x="695" y="6707" />
+        <di:waypoint x="695" y="6937" />
+        <di:waypoint x="795" y="6937" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_ProsesUlasanRating_3_di" bpmnElement="Flow_ProsesUlasanRating_3">
+        <di:waypoint x="845" y="6937" />
+        <di:waypoint x="945" y="6937" />
+        <di:waypoint x="945" y="6707" />
+        <di:waypoint x="1052" y="6707" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="983" y="6685" width="32" height="18" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_ProsesUlasanRating_4_di" bpmnElement="Flow_ProsesUlasanRating_4">
+        <di:waypoint x="845" y="6937" />
+        <di:waypoint x="998" y="6937" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="901" y="6915" width="42" height="18" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_ProsesUlasanRating_5_di" bpmnElement="Flow_ProsesUlasanRating_5">
+        <di:waypoint x="1142" y="6937" />
+        <di:waypoint x="1195" y="6937" />
+        <di:waypoint x="1195" y="7167" />
+        <di:waypoint x="1295" y="7167" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_ProsesUlasanRating_6_di" bpmnElement="Flow_ProsesUlasanRating_6">
+        <di:waypoint x="1345" y="7167" />
+        <di:waypoint x="1498" y="7167" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="1401" y="7145" width="42" height="18" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_ProsesUlasanRating_7_di" bpmnElement="Flow_ProsesUlasanRating_7">
+        <di:waypoint x="1345" y="7167" />
+        <di:waypoint x="1445" y="7167" />
+        <di:waypoint x="1445" y="7312" />
+        <di:waypoint x="1498" y="7312" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="1451" y="7290" width="42" height="18" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_ProsesUlasanRating_8_di" bpmnElement="Flow_ProsesUlasanRating_8">
+        <di:waypoint x="1345" y="7167" />
+        <di:waypoint x="1445" y="7167" />
+        <di:waypoint x="1445" y="6707" />
+        <di:waypoint x="1545" y="6707" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="1474" y="6685" width="42" height="18" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_ProsesUlasanRating_9_di" bpmnElement="Flow_ProsesUlasanRating_9">
+        <di:waypoint x="1595" y="6707" />
+        <di:waypoint x="1748" y="6707" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="1656" y="6685" width="32" height="18" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_ProsesUlasanRating_10_di" bpmnElement="Flow_ProsesUlasanRating_10">
+        <di:waypoint x="1570" y="6682" />
+        <di:waypoint x="1570" y="6648" />
+        <di:waypoint x="2070" y="6648" />
+        <di:waypoint x="2070" y="6689" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="2076" y="6660" width="42" height="18" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_ProsesUlasanRating_11_di" bpmnElement="Flow_ProsesUlasanRating_11">
+        <di:waypoint x="1892" y="6707" />
+        <di:waypoint x="2052" y="6707" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_ProsesUlasanRating_12_di" bpmnElement="Flow_ProsesUlasanRating_12">
+        <di:waypoint x="1642" y="7167" />
+        <di:waypoint x="1933" y="7167" />
+        <di:waypoint x="1933" y="6707" />
+        <di:waypoint x="2052" y="6707" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_ProsesUlasanRating_13_di" bpmnElement="Flow_ProsesUlasanRating_13">
+        <di:waypoint x="1642" y="7312" />
+        <di:waypoint x="1957" y="7312" />
+        <di:waypoint x="1957" y="6707" />
+        <di:waypoint x="2052" y="6707" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_ProsesPembatalanRefund_1_di" bpmnElement="Flow_ProsesPembatalanRefund_1">
+        <di:waypoint x="338" y="7632" />
+        <di:waypoint x="445" y="7632" />
+        <di:waypoint x="445" y="8382" />
+        <di:waypoint x="545" y="8382" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_ProsesPembatalanRefund_2_di" bpmnElement="Flow_ProsesPembatalanRefund_2">
+        <di:waypoint x="595" y="8382" />
+        <di:waypoint x="677" y="8382" />
+        <di:waypoint x="677" y="7632" />
+        <di:waypoint x="748" y="7632" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="553" y="7991" width="118" height="32" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_ProsesPembatalanRefund_3_di" bpmnElement="Flow_ProsesPembatalanRefund_3">
+        <di:waypoint x="892" y="7632" />
+        <di:waypoint x="927" y="7632" />
+        <di:waypoint x="927" y="8382" />
+        <di:waypoint x="998" y="8382" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_ProsesPembatalanRefund_4_di" bpmnElement="Flow_ProsesPembatalanRefund_4">
+        <di:waypoint x="1142" y="8382" />
+        <di:waypoint x="1177" y="8382" />
+        <di:waypoint x="1177" y="7632" />
+        <di:waypoint x="1302" y="7632" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_ProsesPembatalanRefund_5_di" bpmnElement="Flow_ProsesPembatalanRefund_5">
+        <di:waypoint x="595" y="8382" />
+        <di:waypoint x="695" y="8382" />
+        <di:waypoint x="695" y="7777" />
+        <di:waypoint x="748" y="7777" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="701" y="8071" width="104" height="18" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_ProsesPembatalanRefund_6_di" bpmnElement="Flow_ProsesPembatalanRefund_6">
+        <di:waypoint x="892" y="7777" />
+        <di:waypoint x="945" y="7777" />
+        <di:waypoint x="945" y="8527" />
+        <di:waypoint x="998" y="8527" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_ProsesPembatalanRefund_7_di" bpmnElement="Flow_ProsesPembatalanRefund_7">
+        <di:waypoint x="1142" y="8527" />
+        <di:waypoint x="1195" y="8527" />
+        <di:waypoint x="1195" y="8007" />
+        <di:waypoint x="1295" y="8007" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_ProsesPembatalanRefund_8_di" bpmnElement="Flow_ProsesPembatalanRefund_8">
+        <di:waypoint x="1345" y="8007" />
+        <di:waypoint x="1433" y="8007" />
+        <di:waypoint x="1433" y="8382" />
+        <di:waypoint x="1498" y="8382" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="1442" y="8360" width="49" height="18" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_ProsesPembatalanRefund_9_di" bpmnElement="Flow_ProsesPembatalanRefund_9">
+        <di:waypoint x="1642" y="8382" />
+        <di:waypoint x="1683" y="8382" />
+        <di:waypoint x="1683" y="8007" />
+        <di:waypoint x="1802" y="8007" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_ProsesPembatalanRefund_10_di" bpmnElement="Flow_ProsesPembatalanRefund_10">
+        <di:waypoint x="1345" y="8007" />
+        <di:waypoint x="1457" y="8007" />
+        <di:waypoint x="1457" y="8527" />
+        <di:waypoint x="1498" y="8527" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="1463" y="8258" width="42" height="18" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_ProsesPembatalanRefund_11_di" bpmnElement="Flow_ProsesPembatalanRefund_11">
+        <di:waypoint x="1642" y="8527" />
+        <di:waypoint x="1707" y="8527" />
+        <di:waypoint x="1707" y="8152" />
+        <di:waypoint x="1802" y="8152" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_ProsesPembatalanRefund_12_di" bpmnElement="Flow_ProsesPembatalanRefund_12">
+        <di:waypoint x="595" y="8382" />
+        <di:waypoint x="713" y="8382" />
+        <di:waypoint x="713" y="8007" />
+        <di:waypoint x="748" y="8007" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="719" y="8186" width="83" height="18" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_ProsesPembatalanRefund_13_di" bpmnElement="Flow_ProsesPembatalanRefund_13">
+        <di:waypoint x="892" y="8007" />
+        <di:waypoint x="963" y="8007" />
+        <di:waypoint x="963" y="8672" />
+        <di:waypoint x="998" y="8672" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_ProsesPembatalanRefund_14_di" bpmnElement="Flow_ProsesPembatalanRefund_14">
+        <di:waypoint x="1142" y="8672" />
+        <di:waypoint x="1213" y="8672" />
+        <di:waypoint x="1213" y="8152" />
+        <di:waypoint x="1302" y="8152" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_ProsesPembatalanRefund_15_di" bpmnElement="Flow_ProsesPembatalanRefund_15">
+        <di:waypoint x="2088" y="8382" />
+        <di:waypoint x="2248" y="8382" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_ProsesPembatalanRefund_16_di" bpmnElement="Flow_ProsesPembatalanRefund_16">
+        <di:waypoint x="2392" y="8382" />
+        <di:waypoint x="2552" y="8382" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_ProsesManajemenPromoBanner_1_di" bpmnElement="Flow_ProsesManajemenPromoBanner_1">
+        <di:waypoint x="338" y="8992" />
+        <di:waypoint x="545" y="8992" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_ProsesManajemenPromoBanner_2_di" bpmnElement="Flow_ProsesManajemenPromoBanner_2">
+        <di:waypoint x="595" y="8992" />
+        <di:waypoint x="795" y="8992" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="671" y="8970" width="49" height="18" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_ProsesManajemenPromoBanner_3_di" bpmnElement="Flow_ProsesManajemenPromoBanner_3">
+        <di:waypoint x="570" y="9017" />
+        <di:waypoint x="570" y="9137" />
+        <di:waypoint x="1295" y="9137" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="912" y="9115" width="42" height="18" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_ProsesManajemenPromoBanner_4_di" bpmnElement="Flow_ProsesManajemenPromoBanner_4">
+        <di:waypoint x="845" y="8992" />
+        <di:waypoint x="929" y="8992" />
+        <di:waypoint x="929" y="9367" />
+        <di:waypoint x="998" y="9367" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="940" y="9345" width="49" height="18" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_ProsesManajemenPromoBanner_5_di" bpmnElement="Flow_ProsesManajemenPromoBanner_5">
+        <di:waypoint x="845" y="8992" />
+        <di:waypoint x="945" y="8992" />
+        <di:waypoint x="945" y="9512" />
+        <di:waypoint x="998" y="9512" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="954" y="9490" width="36" height="18" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_ProsesManajemenPromoBanner_6_di" bpmnElement="Flow_ProsesManajemenPromoBanner_6">
+        <di:waypoint x="845" y="8992" />
+        <di:waypoint x="961" y="8992" />
+        <di:waypoint x="961" y="9657" />
+        <di:waypoint x="998" y="9657" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="913" y="9316" width="42" height="18" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_ProsesManajemenPromoBanner_7_di" bpmnElement="Flow_ProsesManajemenPromoBanner_7">
+        <di:waypoint x="1345" y="9137" />
+        <di:waypoint x="1429" y="9137" />
+        <di:waypoint x="1429" y="9367" />
+        <di:waypoint x="1498" y="9367" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="1440" y="9345" width="49" height="18" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_ProsesManajemenPromoBanner_8_di" bpmnElement="Flow_ProsesManajemenPromoBanner_8">
+        <di:waypoint x="1345" y="9137" />
+        <di:waypoint x="1445" y="9137" />
+        <di:waypoint x="1445" y="9512" />
+        <di:waypoint x="1498" y="9512" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="1454" y="9490" width="36" height="18" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_ProsesManajemenPromoBanner_9_di" bpmnElement="Flow_ProsesManajemenPromoBanner_9">
+        <di:waypoint x="1345" y="9137" />
+        <di:waypoint x="1461" y="9137" />
+        <di:waypoint x="1461" y="9657" />
+        <di:waypoint x="1498" y="9657" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="1413" y="9388" width="42" height="18" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_ProsesManajemenPromoBanner_10_di" bpmnElement="Flow_ProsesManajemenPromoBanner_10">
+        <di:waypoint x="1142" y="9367" />
+        <di:waypoint x="1177" y="9367" />
+        <di:waypoint x="1177" y="9209" />
+        <di:waypoint x="1677" y="9209" />
+        <di:waypoint x="1677" y="8992" />
+        <di:waypoint x="1802" y="8992" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_ProsesManajemenPromoBanner_11_di" bpmnElement="Flow_ProsesManajemenPromoBanner_11">
+        <di:waypoint x="1142" y="9512" />
+        <di:waypoint x="1189" y="9512" />
+        <di:waypoint x="1189" y="9221" />
+        <di:waypoint x="1689" y="9221" />
+        <di:waypoint x="1689" y="8992" />
+        <di:waypoint x="1802" y="8992" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_ProsesManajemenPromoBanner_12_di" bpmnElement="Flow_ProsesManajemenPromoBanner_12">
+        <di:waypoint x="1142" y="9657" />
+        <di:waypoint x="1201" y="9657" />
+        <di:waypoint x="1201" y="9233" />
+        <di:waypoint x="1701" y="9233" />
+        <di:waypoint x="1701" y="8992" />
+        <di:waypoint x="1802" y="8992" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_ProsesManajemenPromoBanner_13_di" bpmnElement="Flow_ProsesManajemenPromoBanner_13">
+        <di:waypoint x="1642" y="9367" />
+        <di:waypoint x="1679" y="9367" />
+        <di:waypoint x="1679" y="8992" />
+        <di:waypoint x="1802" y="8992" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_ProsesManajemenPromoBanner_14_di" bpmnElement="Flow_ProsesManajemenPromoBanner_14">
+        <di:waypoint x="1642" y="9512" />
+        <di:waypoint x="1695" y="9512" />
+        <di:waypoint x="1695" y="8992" />
+        <di:waypoint x="1802" y="8992" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_ProsesManajemenPromoBanner_15_di" bpmnElement="Flow_ProsesManajemenPromoBanner_15">
+        <di:waypoint x="1642" y="9657" />
+        <di:waypoint x="1711" y="9657" />
+        <di:waypoint x="1711" y="8992" />
+        <di:waypoint x="1802" y="8992" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_ProsesManajemenAdminAudit_1_di" bpmnElement="Flow_ProsesManajemenAdminAudit_1">
+        <di:waypoint x="338" y="9977" />
+        <di:waypoint x="545" y="9977" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_ProsesManajemenAdminAudit_2_di" bpmnElement="Flow_ProsesManajemenAdminAudit_2">
+        <di:waypoint x="595" y="9977" />
+        <di:waypoint x="795" y="9977" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="640" y="9955" width="110" height="18" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_ProsesManajemenAdminAudit_3_di" bpmnElement="Flow_ProsesManajemenAdminAudit_3">
+        <di:waypoint x="570" y="10002" />
+        <di:waypoint x="570" y="10122" />
+        <di:waypoint x="1248" y="10122" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="861" y="10100" width="97" height="18" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_ProsesManajemenAdminAudit_4_di" bpmnElement="Flow_ProsesManajemenAdminAudit_4">
+        <di:waypoint x="845" y="9977" />
+        <di:waypoint x="929" y="9977" />
+        <di:waypoint x="929" y="10352" />
+        <di:waypoint x="998" y="10352" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="940" y="10330" width="49" height="18" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_ProsesManajemenAdminAudit_5_di" bpmnElement="Flow_ProsesManajemenAdminAudit_5">
+        <di:waypoint x="845" y="9977" />
+        <di:waypoint x="945" y="9977" />
+        <di:waypoint x="945" y="10497" />
+        <di:waypoint x="998" y="10497" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="951" y="10228" width="70" height="18" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_ProsesManajemenAdminAudit_6_di" bpmnElement="Flow_ProsesManajemenAdminAudit_6">
+        <di:waypoint x="845" y="9977" />
+        <di:waypoint x="961" y="9977" />
+        <di:waypoint x="961" y="10642" />
+        <di:waypoint x="998" y="10642" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="885" y="10301" width="70" height="18" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_ProsesManajemenAdminAudit_7_di" bpmnElement="Flow_ProsesManajemenAdminAudit_7">
+        <di:waypoint x="1392" y="10122" />
+        <di:waypoint x="1445" y="10122" />
+        <di:waypoint x="1445" y="10497" />
+        <di:waypoint x="1498" y="10497" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_ProsesManajemenAdminAudit_8_di" bpmnElement="Flow_ProsesManajemenAdminAudit_8">
+        <di:waypoint x="1142" y="10352" />
+        <di:waypoint x="1179" y="10352" />
+        <di:waypoint x="1179" y="10196" />
+        <di:waypoint x="1679" y="10196" />
+        <di:waypoint x="1679" y="9977" />
+        <di:waypoint x="1802" y="9977" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_ProsesManajemenAdminAudit_9_di" bpmnElement="Flow_ProsesManajemenAdminAudit_9">
+        <di:waypoint x="1142" y="10497" />
+        <di:waypoint x="1191" y="10497" />
+        <di:waypoint x="1191" y="10208" />
+        <di:waypoint x="1691" y="10208" />
+        <di:waypoint x="1691" y="9977" />
+        <di:waypoint x="1802" y="9977" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_ProsesManajemenAdminAudit_10_di" bpmnElement="Flow_ProsesManajemenAdminAudit_10">
+        <di:waypoint x="1142" y="10642" />
+        <di:waypoint x="1203" y="10642" />
+        <di:waypoint x="1203" y="10220" />
+        <di:waypoint x="1703" y="10220" />
+        <di:waypoint x="1703" y="9977" />
+        <di:waypoint x="1802" y="9977" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_ProsesManajemenAdminAudit_11_di" bpmnElement="Flow_ProsesManajemenAdminAudit_11">
+        <di:waypoint x="1642" y="10497" />
+        <di:waypoint x="1695" y="10497" />
+        <di:waypoint x="1695" y="9977" />
+        <di:waypoint x="1802" y="9977" />
+      </bpmndi:BPMNEdge>
+    </bpmndi:BPMNPlane>
+  </bpmndi:BPMNDiagram>
+</bpmn:definitions>

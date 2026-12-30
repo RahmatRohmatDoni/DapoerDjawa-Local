@@ -26,7 +26,7 @@ export class ShippingService {
   constructor(
     private readonly configService: ConfigService,
     private readonly prisma: PrismaService,
-  ) {}
+  ) { }
 
   private isMockMode(): boolean {
     const provider = (this.configService.get<string>('SHIPPING_PROVIDER', 'mock') || 'mock')
@@ -207,11 +207,11 @@ export class ShippingService {
       const areas = await this.prisma.shippingArea.findMany({
         where: {
           OR: [
-            { name: { contains: clean, mode: 'insensitive' } },
-            { city: { contains: clean, mode: 'insensitive' } },
-            { province: { contains: clean, mode: 'insensitive' } },
-            { postal_code: { contains: clean, mode: 'insensitive' } },
-            { label: { contains: clean, mode: 'insensitive' } },
+            { name: { contains: clean } },
+            { city: { contains: clean } },
+            { province: { contains: clean } },
+            { postal_code: { contains: clean } },
+            { label: { contains: clean } },
           ],
         },
         orderBy: [{ name: 'asc' }],

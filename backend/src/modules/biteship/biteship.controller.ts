@@ -91,8 +91,12 @@ export class BiteshipController {
     }
 
     const webhookSecret = this.configService.get<string>('BITESHIP_WEBHOOK_SECRET', '').trim();
-    if (webhookSecret) {
-      const signature = (req.headers['x-biteship-signature'] as string | undefined)?.trim() || '';
+    const shippingProvider = (this.configService.get<string>('SHIPPING_PROVIDER', 'mock') || 'mock')
+      .trim()
+      .toLowerCase();
+    const signature = (req.headers['x-biteship-signature'] as string | undefined)?.trim() || '';
+
+    if (webhookSecret && (signature || shippingProvider !== 'biteship')) {
       if (!signature || !this.verifySignature(signature, webhookSecret, req.rawBody, body)) {
         throw new ForbiddenException('Invalid Biteship webhook signature');
       }
@@ -106,7 +110,7 @@ export class BiteshipController {
     return this.biteshipService.handleWebhook({
       ...body,
       status: verified.status,
-      waybill_id: verified.waybill_id || (typeof body.waybill_id === 'string' ? body.waybill_id : undefined),
+      waybill_id: verified.waybill_id,
     });
   }
 
@@ -122,19 +126,20 @@ export class BiteshipController {
     rawBody: Buffer | undefined,
     body: BiteshipWebhookPayload,
   ): boolean {
-    const cleanSig = headerSig.replace(/^sha256=/i, '').trim().toLowerCase();
+    const rawHeader = headerSig.trim();
+    const rawHeaderBuf = Buffer.from(rawHeader, 'utf8');
+    const secretBuf = Buffer.from(secret, 'utf8');
+    if (rawHeaderBuf.length === secretBuf.length && crypto.timingSafeEqual(rawHeaderBuf, secretBuf)) {
+      return true;
+    }
+
+    const cleanSig = rawHeader.replace(/^sha256=/i, '').trim().toLowerCase();
     const rawPayload = rawBody ? rawBody.toString('utf8') : JSON.stringify(body);
     const hmacHex = crypto.createHmac('sha256', secret).update(rawPayload).digest('hex');
 
     const sigBuf = Buffer.from(cleanSig, 'utf8');
     const hmacBuf = Buffer.from(hmacHex, 'utf8');
     if (sigBuf.length === hmacBuf.length && crypto.timingSafeEqual(sigBuf, hmacBuf)) {
-      return true;
-    }
-
-    const headerBuf = Buffer.from(headerSig, 'utf8');
-    const secretBuf = Buffer.from(secret, 'utf8');
-    if (headerBuf.length === secretBuf.length && crypto.timingSafeEqual(headerBuf, secretBuf)) {
       return true;
     }
 

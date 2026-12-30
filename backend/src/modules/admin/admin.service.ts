@@ -24,11 +24,11 @@ import { CreateProductDto } from './dto/create-product.dto';
 import { UpdateProductDto } from './dto/update-product.dto';
 
 const VALID_TRANSITIONS: Record<string, string[]> = {
-  draft: ['pending', 'cancelled'],
+  draft: ['cancelled'],
   pending: ['paid', 'cancelled'],
   paid: ['shipped', 'delivered', 'cancelled', 'refunded'],
   shipped: ['delivered', 'returned'],
-  cancel_requested: ['cancelled', 'paid'],
+  cancel_requested: ['cancelled', 'paid', 'refunded'],
 };
 
 const INVITE_TTL_MS = 48 * 60 * 60 * 1000;
@@ -98,13 +98,115 @@ export class AdminService {
 
     if (existing) {
       const currentRole = existing.role.trim().toLowerCase();
-      if (currentRole === 'admin' || currentRole === 'owner') {
+      if (currentRole === 'owner') {
         throw new ConflictException('Email ini sudah terdaftar sebagai admin atau owner.');
+      }
+      if (currentRole === 'admin') {
+        if (!existing.email_verified_at && !existing.password_hash) {
+          const rawInviteToken = crypto.randomBytes(32).toString('hex');
+          const inviteHash = crypto.createHash('sha256').update(rawInviteToken).digest('hex');
+
+          await this.prisma.$transaction(async (tx) => {
+            await tx.adminInvite.deleteMany({
+              where: { user_id: existing.id_user, accepted_at: null },
+            });
+            await tx.adminInvite.create({
+              data: {
+                user_id: existing.id_user,
+                email: cleanEmail,
+                invited_by: actor.id,
+                token_hash: inviteHash,
+                expires_at: new Date(Date.now() + INVITE_TTL_MS),
+              },
+            });
+          });
+
+          const inviteUrl = `${primaryOrigin}/invite?token=${rawInviteToken}`;
+          await this.mailService.sendAdminInviteEmail(cleanEmail, existing.nama_user, inviteUrl);
+
+          await this.auditService.log({
+            userId: actor.id,
+            userEmail: actor.email,
+            userRole: actor.role,
+            action: 'create_admin',
+            entityType: 'admin',
+            entityId: existing.id_user,
+            details: { email: cleanEmail, mode: 'resend_invite' },
+          });
+
+          return {
+            success: true,
+            created: true,
+            resent: true,
+            inviteUrl,
+            message: `Undangan admin baru dikirim ulang ke ${cleanEmail} (cek Mailpit http://localhost:8025 atau salin link undangan).`,
+            data: {
+              id_user: existing.id_user,
+              email: existing.email,
+              nama_user: existing.nama_user,
+              role: existing.role,
+            },
+          };
+        }
+
+        throw new ConflictException('Email ini sudah terdaftar sebagai admin atau owner.');
+      }
+
+      if (!existing.email_verified_at) {
+        // Akun yang belum terverifikasi tidak bisa langsung login sebagai admin
+        // (verify-otp & login menolak akun non-user / belum verifikasi). Jadi kirim
+        // undangan admin seperti akun baru: lewat link undangan ia setel password
+        // dan email otomatis terverifikasi.
+        const rawInviteToken = crypto.randomBytes(32).toString('hex');
+        const inviteHash = crypto.createHash('sha256').update(rawInviteToken).digest('hex');
+
+        const promotedUnverified = await this.prisma.$transaction(async (tx) => {
+          const user = await tx.user.update({
+            where: { id_user: existing.id_user },
+            data: { role: 'admin', is_active: true },
+            select: { id_user: true, email: true, nama_user: true, role: true },
+          });
+          await tx.adminInvite.deleteMany({
+            where: { user_id: user.id_user, accepted_at: null },
+          });
+          await tx.adminInvite.create({
+            data: {
+              user_id: user.id_user,
+              email: cleanEmail,
+              invited_by: actor.id,
+              token_hash: inviteHash,
+              expires_at: new Date(Date.now() + INVITE_TTL_MS),
+            },
+          });
+          return user;
+        });
+
+        const inviteUrl = `${primaryOrigin}/invite?token=${rawInviteToken}`;
+        await this.mailService.sendAdminInviteEmail(cleanEmail, promotedUnverified.nama_user, inviteUrl);
+
+        await this.auditService.log({
+          userId: actor.id,
+          userEmail: actor.email,
+          userRole: actor.role,
+          action: 'create_admin',
+          entityType: 'admin',
+          entityId: promotedUnverified.id_user,
+          details: { email: cleanEmail, mode: 'promote_unverified_invite' },
+        });
+
+        return {
+          success: true,
+          created: false,
+          promoted: true,
+          inviteUrl,
+          message: `Akun ${cleanEmail} dipromosikan menjadi Admin. Undangan aktivasi dikirim (cek Mailpit http://localhost:8025 atau salin link undangan).`,
+          data: promotedUnverified,
+        };
       }
 
       const promoted = await this.prisma.user.update({
         where: { id_user: existing.id_user },
-        data: { role: 'admin', is_active: true },
+        data: { role: 'admin' },
         select: { id_user: true, email: true, nama_user: true, role: true },
       });
 
@@ -242,6 +344,9 @@ export class AdminService {
         where: { user_id: userId, revoked_at: null },
         data: { revoked_at: new Date() },
       });
+      await tx.adminInvite.deleteMany({
+        where: { user_id: userId, accepted_at: null },
+      });
       return tx.user.update({
         where: { id_user: userId },
         data: {
@@ -251,6 +356,9 @@ export class AdminService {
         select: { id_user: true, email: true, nama_user: true, role: true },
       });
     });
+
+    // Tutup juga stream SSE yang sudah terbuka milik user yang diubah role-nya.
+    this.eventsService.disconnectUser(userId);
 
     await this.auditService.log({
       userId: actor.id,
@@ -279,9 +387,9 @@ export class AdminService {
     if (search && search.trim()) {
       const q = search.trim();
       where.OR = [
-        { customer_name: { contains: q, mode: 'insensitive' } },
-        { invoice_number: { contains: q, mode: 'insensitive' } },
-        { customer_phone: { contains: q, mode: 'insensitive' } },
+        { customer_name: { contains: q } },
+        { invoice_number: { contains: q } },
+        { customer_phone: { contains: q } },
       ];
     }
 
@@ -356,6 +464,15 @@ export class AdminService {
       throw new BadRequestException(`Transisi status dari ${currentStatus} ke ${status} tidak diizinkan.`);
     }
 
+    if (currentStatus === 'pending' && status === 'cancelled' && this.paymentService) {
+      const closed = await this.paymentService.cancelMidtransTransaction(orderId);
+      if (!closed) {
+        throw new ConflictException(
+          'Pembayaran pesanan ini sedang diproses atau sudah berhasil di Midtrans. Muat ulang status pesanan terlebih dahulu.',
+        );
+      }
+    }
+
     const shouldRestoreStockAndPromo =
       (['cancelled', 'refunded'].includes(status) &&
         ['draft', 'pending', 'paid', 'cancel_requested'].includes(currentStatus)) ||
@@ -384,10 +501,6 @@ export class AdminService {
         }
       }
     });
-
-    if (currentStatus === 'pending' && status === 'cancelled' && this.paymentService) {
-      await this.paymentService.cancelMidtransTransaction(orderId);
-    }
 
     this.eventsService.emitOrderUpdate(orderId, order.user_id, status);
 
@@ -443,10 +556,14 @@ export class AdminService {
     const namaProduk = dto.nama_produk.trim();
     const ukuran = dto.ukuran.trim();
 
-    const existingParent = await this.prisma.produk.findFirst({
-      where: { nama_produk: { equals: namaProduk, mode: 'insensitive' } },
+    const candidateParents = await this.prisma.produk.findMany({
+      where: { nama_produk: { contains: namaProduk } },
       include: { produk_varian: true },
     });
+    const existingParent =
+      candidateParents.find(
+        (p) => p.nama_produk.trim().toLowerCase() === namaProduk.toLowerCase(),
+      ) ?? null;
 
     let img = dto.img?.trim() || null;
     let foto2 = dto.foto_2?.trim() || null;
@@ -578,6 +695,29 @@ export class AdminService {
 
     if (Object.keys(parentUpdate).length === 0 && Object.keys(variantUpdate).length === 0) {
       throw new BadRequestException('Tidak ada data produk yang diubah');
+    }
+
+    // Cegah duplikat: nama produk yang sama dengan produk lain, atau ukuran varian
+    // yang sama dengan varian saudara (createProduct sudah menolak, update belum).
+    if (parentUpdate.nama_produk !== undefined) {
+      const nextName = String(parentUpdate.nama_produk).trim().toLowerCase();
+      const others = await this.prisma.produk.findMany({
+        where: { id: { not: existing.produk_id } },
+        select: { nama_produk: true },
+      });
+      if (others.some((o) => o.nama_produk.trim().toLowerCase() === nextName)) {
+        throw new ConflictException('Nama produk sudah digunakan produk lain');
+      }
+    }
+    if (variantUpdate.ukuran !== undefined) {
+      const nextSize = String(variantUpdate.ukuran).trim().toLowerCase();
+      const siblings = await this.prisma.produkVarian.findMany({
+        where: { produk_id: existing.produk_id, id: { not: variantId } },
+        select: { ukuran: true },
+      });
+      if (siblings.some((s) => s.ukuran.trim().toLowerCase() === nextSize)) {
+        throw new ConflictException('Ukuran tersebut sudah ada pada varian produk ini');
+      }
     }
 
     const updated = await this.prisma.$transaction(async (tx) => {

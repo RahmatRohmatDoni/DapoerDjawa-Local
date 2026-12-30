@@ -7,6 +7,9 @@ const backendInternalUrl = (
 ).replace(/\/+$/, '');
 const enableHsts = process.env.ENABLE_HSTS === 'true';
 const useMidtransLive = process.env.NEXT_PUBLIC_PAYMENT_PROVIDER === 'midtrans';
+const enableCfAnalytics =
+  process.env.NEXT_PUBLIC_ENABLE_ANALYTICS === 'true' &&
+  Boolean(process.env.NEXT_PUBLIC_CF_BEACON_TOKEN);
 
 const nextConfig: NextConfig = {
   poweredByHeader: false,
@@ -44,22 +47,24 @@ const nextConfig: NextConfig = {
     const midtransFrames = useMidtransLive
       ? 'https://app.midtrans.com https://app.sandbox.midtrans.com'
       : '';
+    const cfAnalyticsScript = enableCfAnalytics ? 'https://static.cloudflareinsights.com' : '';
+    const cfAnalyticsConnect = enableCfAnalytics ? 'https://cloudflareinsights.com' : '';
 
     const headers = [
       {
         key: 'Content-Security-Policy',
         value: [
           `default-src 'self'`,
-          `script-src 'self' 'unsafe-inline' ${isDev ? "'unsafe-eval'" : ''} ${midtransScripts}`
+          `script-src 'self' 'unsafe-inline' ${isDev ? "'unsafe-eval'" : ''} ${midtransScripts} ${cfAnalyticsScript}`
             .replace(/\s+/g, ' ')
             .trim(),
-          `script-src-elem 'self' 'unsafe-inline' ${isDev ? "'unsafe-eval'" : ''} ${midtransScripts}`
+          `script-src-elem 'self' 'unsafe-inline' ${isDev ? "'unsafe-eval'" : ''} ${midtransScripts} ${cfAnalyticsScript}`
             .replace(/\s+/g, ' ')
             .trim(),
           `style-src 'self' 'unsafe-inline'`.trim(),
           `font-src 'self' data:`.trim(),
           `img-src 'self' data: blob: http://localhost:3001 http://127.0.0.1:3001`.trim(),
-          `connect-src 'self' http://localhost:3001 http://127.0.0.1:3001 ${midtransConnect}`
+          `connect-src 'self' http://localhost:3001 http://127.0.0.1:3001 ${midtransConnect} ${cfAnalyticsConnect}`
             .replace(/\s+/g, ' ')
             .trim(),
           `frame-src 'self' ${midtransFrames}`.replace(/\s+/g, ' ').trim(),

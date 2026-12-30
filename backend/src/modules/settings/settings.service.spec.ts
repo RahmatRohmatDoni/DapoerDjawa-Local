@@ -101,7 +101,10 @@ describe('SettingsService', () => {
 
       expect(res.success).toBe(true);
       expect(prisma.heroBanner.create).toHaveBeenCalledWith({
-        data: expect.objectContaining({ promo_code: 'LEBARAN26' }),
+        data: expect.objectContaining({
+          promo_code: 'LEBARAN26',
+          cta_text: 'Belanja Sekarang',
+        }),
       });
       expect(auditService.log).toHaveBeenCalledWith(
         expect.objectContaining({ action: 'create_banner', entityId: 'b1' }),

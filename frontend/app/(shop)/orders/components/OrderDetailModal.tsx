@@ -80,7 +80,10 @@ export default function OrderDetailModal({ order, open, onOpenChange, onOrderUpd
 
   const normalizedStatus = (order.status || '').toLowerCase();
   const isUnpaid = ['draft', 'pending', 'unpaid'].includes(normalizedStatus);
-  const canPay = isUnpaid && (order.grand_total || 0) > 0 && (order.order_items?.length || 0) > 0;
+  const canPay =
+    isUnpaid &&
+    (normalizedStatus === 'draft' || (order.grand_total || 0) > 0) &&
+    (order.order_items?.length || 0) > 0;
   const isCancellable = ['draft', 'pending', 'paid'].includes(normalizedStatus);
 
   const handleCancelOrder = async () => {
@@ -156,6 +159,52 @@ export default function OrderDetailModal({ order, open, onOpenChange, onOrderUpd
     doc.setDrawColor(200);
     doc.line(14, 40, w - 14, 40);
 
+    // Data pembeli & pengiriman (PRD-011)
+    let tableStartY = 46;
+    const hasBuyerInfo = Boolean(
+      order.customer_name || order.customer_phone || order.shipping_address || order.shipping_city,
+    );
+    if (hasBuyerInfo) {
+      let infoY = 46;
+      doc.setFontSize(9);
+      doc.setFont('helvetica', 'bold');
+      doc.setTextColor(0);
+      doc.text('Data Pembeli & Pengiriman', 14, infoY);
+      infoY += 5;
+
+      doc.setFontSize(8.5);
+      doc.setFont('helvetica', 'normal');
+      doc.setTextColor(60);
+
+      if (order.customer_name) {
+        doc.text(`Penerima: ${order.customer_name}`, 14, infoY);
+        infoY += 4.5;
+      }
+      if (order.customer_phone) {
+        doc.text(`Telepon: ${order.customer_phone}`, 14, infoY);
+        infoY += 4.5;
+      }
+      const addressParts = [
+        order.shipping_address,
+        order.shipping_city,
+        order.shipping_postal_code,
+      ].filter(Boolean);
+      if (addressParts.length > 0) {
+        const addressLines = doc.splitTextToSize(`Alamat: ${addressParts.join(', ')}`, w - 28) as string[];
+        doc.text(addressLines, 14, infoY);
+        infoY += addressLines.length * 4.5;
+      }
+      if (order.shipping_courier || order.payment_method) {
+        const metaParts = [
+          order.shipping_courier ? `Kurir: ${order.shipping_courier}` : null,
+          order.payment_method ? `Metode Bayar: ${order.payment_method}` : null,
+        ].filter(Boolean);
+        doc.text(metaParts.join('  |  '), 14, infoY);
+        infoY += 4.5;
+      }
+      tableStartY = infoY + 4;
+    }
+
     // Items table
     const items = order.order_items?.map((item, i) => [
       String(i + 1),
@@ -166,7 +215,7 @@ export default function OrderDetailModal({ order, open, onOpenChange, onOrderUpd
     ]) || [];
 
     autoTable(doc, {
-      startY: 46,
+      startY: tableStartY,
       head: [['No', 'Produk', 'Qty', 'Harga', 'Subtotal']],
       body: items,
       theme: 'striped',
@@ -265,11 +314,11 @@ export default function OrderDetailModal({ order, open, onOpenChange, onOrderUpd
                 <div className="mt-3 md:mt-4 p-4 md:p-5 bg-white rounded-xl md:rounded-2xl border border-gray-100 shadow-sm animate-in fade-in slide-in-from-top-2">
                   <h4 className="text-xs md:text-sm font-bold text-gray-900 mb-4 border-b pb-3">Riwayat Perjalanan Paket</h4>
                   <div className="space-y-4">
-                    {trackingData.length === 0 ? <p className="text-xs md:text-sm text-gray-500 italic">Belum ada riwayat pergerakan paket.</p> : trackingData.map((track, idx) => (
+                    {trackingData.length === 0 ? <p className="text-xs md:text-sm text-gray-500 italic">Belum ada riwayat pergerakan paket.</p> : [...trackingData].sort((a, b) => new Date(b.updated_at || 0).getTime() - new Date(a.updated_at || 0).getTime()).map((track, idx, sortedArr) => (
                       <div key={idx} className="flex gap-3 md:gap-4">
                         <div className="flex flex-col items-center">
                           <div className={`w-2.5 h-2.5 md:w-3 md:h-3 rounded-full ${idx === 0 ? 'bg-blue-500 ring-4 ring-blue-50' : 'bg-gray-300'}`} />
-                          {idx !== trackingData.length - 1 && <div className="w-px h-full bg-gray-200 my-1.5" />}
+                          {idx !== sortedArr.length - 1 && <div className="w-px h-full bg-gray-200 my-1.5" />}
                         </div>
                         <div className="pb-3">
                           <p className={`text-xs md:text-sm font-medium ${idx === 0 ? 'text-gray-900' : 'text-gray-600'}`}>{track.note}</p>

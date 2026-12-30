@@ -29,11 +29,12 @@ interface CartSummaryProps {
   subtotal: number;
   cartCount: number;
   isCartLoading: boolean;
+  isCartMutating?: boolean;
   onCheckout: (discountAmount: number, promoCode: string | null) => void;
   isCheckoutLoading: boolean;
 }
 
-export default function CartSummary({ subtotal, cartCount, isCartLoading, onCheckout, isCheckoutLoading }: CartSummaryProps) {
+export default function CartSummary({ subtotal, cartCount, isCartLoading, isCartMutating = false, onCheckout, isCheckoutLoading }: CartSummaryProps) {
   const [promoInput, setPromoInput] = useState('');
   const [promoError, setPromoError] = useState('');
   const [appliedPromo, setAppliedPromo] = useState<AppliedPromo | null>(null);
@@ -167,6 +168,14 @@ export default function CartSummary({ subtotal, cartCount, isCartLoading, onChec
   };
 
   const discountAmount = appliedPromo?.discountAmount || 0;
+  const isPromoStale = !!appliedPromo && subtotal > 0 && subtotal !== appliedPromo.validatedSubtotal;
+  const isCheckoutBlocked =
+    cartCount === 0 ||
+    isCartLoading ||
+    isCartMutating ||
+    isCheckoutLoading ||
+    checkPromoMutation.isPending ||
+    isPromoStale;
 
   const grandTotal = Math.max(0, subtotal - discountAmount);
 
@@ -232,10 +241,14 @@ export default function CartSummary({ subtotal, cartCount, isCartLoading, onChec
       <Button
         type="button"
         onClick={() => onCheckout(discountAmount, appliedPromo?.code || null)}
-        disabled={cartCount === 0 || isCartLoading || isCheckoutLoading}
+        disabled={isCheckoutBlocked}
         className="w-full rounded-xl bg-black py-6 text-base md:text-lg font-bold text-white hover:bg-gray-800"
       >
-        {isCheckoutLoading ? <><Loader2 className="mr-2 h-5 w-5 animate-spin" />Memproses...</> : 'Lanjutkan Checkout'}
+        {isCheckoutLoading
+          ? <><Loader2 className="mr-2 h-5 w-5 animate-spin" />Memproses...</>
+          : (isCartMutating || isPromoStale)
+            ? <><Loader2 className="mr-2 h-5 w-5 animate-spin" />Menyinkronkan...</>
+            : 'Lanjutkan Checkout'}
       </Button>
     </div>
   );

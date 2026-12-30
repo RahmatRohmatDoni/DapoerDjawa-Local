@@ -157,17 +157,21 @@ describe('AuditService', () => {
       });
     });
 
-    it('filters by valid entity_type and ignores invalid entity types', async () => {
+    it('filters by valid entity_type (case-insensitive) and rejects unknown entity types', async () => {
       prisma.$transaction.mockResolvedValue([[], 0]);
       await service.getLogs({ page: 1, limit: 20, entity_type: 'order' });
       expect(prisma.auditLog.findMany).toHaveBeenCalledWith(
         expect.objectContaining({ where: { entity_type: 'order' } }),
       );
 
-      await service.getLogs({ page: 1, limit: 20, entityType: 'invalid_drop' });
+      await service.getLogs({ page: 1, limit: 20, entityType: ' Order ' });
       expect(prisma.auditLog.findMany).toHaveBeenLastCalledWith(
-        expect.objectContaining({ where: undefined }),
+        expect.objectContaining({ where: { entity_type: 'order' } }),
       );
+
+      await expect(
+        service.getLogs({ page: 1, limit: 20, entityType: 'invalid_drop' }),
+      ).rejects.toThrow('entity_type tidak dikenal');
     });
 
     it('throws InternalServerErrorException on Prisma failure', async () => {

@@ -33,8 +33,8 @@ const SWIPE_THRESHOLD = 40;    // px minimum swipe distance
 /* ------------------------------------------------------------------ */
 
 const isValidLink = (url: string) =>
-  (url.startsWith('/') && !url.startsWith('//') && !url.includes('\\')) || /^https:\/\//i.test(url);
-const isExternalLink = (url: string) => /^https:\/\//i.test(url);
+  (url.startsWith('/') && !url.startsWith('//') && !url.includes('\\')) || /^https?:\/\//i.test(url);
+const isExternalLink = (url: string) => /^https?:\/\//i.test(url);
 const hasOverlay = (b: Banner) => b.title || b.subtitle || b.promoCode;
 
 /** Detect device with real hover capability (not touch-only) */

@@ -421,7 +421,7 @@ async function main() {
         phone: '0895383270632',
         street: 'Perum BDS 2 Blok A No. 12, Sungainangka',
         postal_code: '76114',
-        destination_id: 'IDNP15IDNC20IDND01',
+        destination_id: 'IDNP15IDNC19IDND1519IDZ76114',
         destination_label: 'Balikpapan Selatan, Kota Balikpapan, Kalimantan Timur 76114',
         is_default: true,
       },
@@ -544,10 +544,10 @@ async function main() {
     });
   }
 
-  // Import 876 historical orders from Data Penjualan/data_penjualan_dapoerdjawa.csv
-  const csvPath = path.resolve(backendRoot, '..', 'Data Penjualan', 'data_penjualan_dapoerdjawa.csv');
+  // Import 876 historical orders from docs/data/data_penjualan_dapoerdjawa.csv
+  const csvPath = path.resolve(backendRoot, '..', 'docs', 'data', 'data_penjualan_dapoerdjawa.csv');
   if (fs.existsSync(csvPath)) {
-    console.log('[seed] Mengimpor data historis dari Data Penjualan/data_penjualan_dapoerdjawa.csv...');
+    console.log('[seed] Mengimpor data historis dari docs/data/data_penjualan_dapoerdjawa.csv...');
     const rows = parseCsvRows(fs.readFileSync(csvPath, 'utf8'));
 
     const grouped = new Map<string, Array<Record<string, string>>>();
@@ -595,7 +595,7 @@ async function main() {
           shipping_address: 'Balikpapan, Kalimantan Timur',
           shipping_city: 'Kota Balikpapan, Kalimantan Timur',
           shipping_postal_code: '76114',
-          shipping_area_id: 'IDNP15IDNC20IDND01',
+          shipping_area_id: 'IDNP15IDNC19IDND1519IDZ76114',
           customer_name: first['nama_pembeli'] || 'Pelanggan',
           customer_phone: '08000000000',
           customer_note: `Impor historis ${source} (${tid})`,
@@ -640,11 +640,12 @@ async function main() {
 
   if (baskets.length > 0) {
     const fpResult = runFpGrowth(baskets, 0.03, 0.5);
+    const rules = fpResult?.rules ?? [];
     await prisma.$transaction(async (tx) => {
       await tx.fpGrowthRule.deleteMany({});
-      if (fpResult.rules.length > 0) {
+      if (rules.length > 0) {
         await tx.fpGrowthRule.createMany({
-          data: fpResult.rules.map((r) => ({
+          data: rules.map((r) => ({
             product_a: r.product_a,
             product_b: r.product_b,
             product_c: r.product_c,
@@ -656,7 +657,7 @@ async function main() {
         });
       }
     });
-    console.log(`[seed] Tersimpan ${fpResult.rules.length} aturan FP-Growth dari ${baskets.length} basket delivered.`);
+    console.log(`[seed] Tersimpan ${rules.length} aturan FP-Growth dari ${baskets.length} basket delivered.`);
   }
 
   // Initial audit log entry
@@ -669,7 +670,7 @@ async function main() {
         user_role: owner.role,
         action: 'seed_local_database',
         entity_type: 'admin',
-        details: { note: 'Inisialisasi database lokal PostgreSQL 19 + Prisma' },
+        details: { note: 'Inisialisasi database lokal SQLite + Prisma' },
       },
     });
   }

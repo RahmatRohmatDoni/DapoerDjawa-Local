@@ -20,6 +20,7 @@ import { ShippingService } from '../shipping/shipping.service';
 import { FinalizeOrderDto } from './dto/finalize-order.dto';
 
 const DRAFT_TTL_MINUTES = 30;
+const PENDING_TTL_HOURS = 24;
 const CLEANUP_INTERVAL_MS = 5 * 60 * 1000;
 const TOPLES_DIAMETER = 9;
 const BASE_KARDUS_GR = 100;
@@ -51,11 +52,13 @@ export class OrdersService implements OnModuleInit, OnModuleDestroy {
   onModuleInit(): void {
     this.initialCleanupTimer = setTimeout(() => {
       void this.cleanupExpiredDraftOrders();
+      void this.cleanupExpiredPendingOrders();
     }, 5000);
     this.initialCleanupTimer.unref?.();
 
     this.cleanupTimer = setInterval(() => {
       void this.cleanupExpiredDraftOrders();
+      void this.cleanupExpiredPendingOrders();
     }, CLEANUP_INTERVAL_MS);
     this.cleanupTimer.unref?.();
   }
@@ -116,6 +119,66 @@ export class OrdersService implements OnModuleInit, OnModuleDestroy {
       return cleaned;
     } catch (err) {
       this.logger.warn(`Draft cleanup dilewati sementara: ${err instanceof Error ? err.message : String(err)}`);
+      return 0;
+    }
+  }
+
+  async cleanupExpiredPendingOrders(): Promise<number> {
+    try {
+      const cutoff = new Date(Date.now() - PENDING_TTL_HOURS * 60 * 60 * 1000);
+      const expiredPending = await this.prisma.order.findMany({
+        where: {
+          status: 'pending',
+          created_at: { lt: cutoff },
+        },
+        include: { order_items: true },
+        take: 50,
+      });
+
+      let cleaned = 0;
+      for (const pending of expiredPending) {
+        try {
+          if (this.paymentService) {
+            const closed = await this.paymentService.cancelMidtransTransaction(pending.id);
+            if (!closed) continue;
+          }
+
+          const cancelled = await this.prisma.$transaction(async (tx) => {
+            const updated = await tx.order.updateMany({
+              where: { id: pending.id, status: 'pending' },
+              data: { status: 'cancelled' },
+            });
+            if (updated.count === 0) return false;
+
+            for (const item of pending.order_items) {
+              if (!item.variant_id) continue;
+              await tx.produkVarian.updateMany({
+                where: { id: item.variant_id },
+                data: { stok: { increment: item.qty } },
+              });
+            }
+
+            if (pending.promo_code) {
+              await restorePromoUsage(tx, pending.promo_code, this.logger);
+            }
+            return true;
+          });
+
+          if (cancelled) {
+            cleaned++;
+            this.eventsService.emitOrderUpdate(pending.id, pending.user_id, 'cancelled');
+          }
+        } catch (err) {
+          this.logger.error(`Gagal membersihkan pending order ${pending.id}:`, err);
+        }
+      }
+
+      if (cleaned > 0) {
+        this.logger.log(`Pending cleanup: membatalkan ${cleaned} pending order kedaluwarsa (> ${PENDING_TTL_HOURS} jam).`);
+      }
+      return cleaned;
+    } catch (err) {
+      this.logger.warn(`Pending cleanup dilewati sementara: ${err instanceof Error ? err.message : String(err)}`);
       return 0;
     }
   }
@@ -251,11 +314,6 @@ export class OrdersService implements OnModuleInit, OnModuleDestroy {
     const cleanPromo = promoCode ? promoCode.trim().toUpperCase() : null;
 
     const createdOrder = await this.prisma.$transaction(async (tx) => {
-      // Lock the user's cart rows to serialize concurrent checkout attempts
-      if (typeof tx.$executeRaw === 'function') {
-        await tx.$executeRaw`SELECT id FROM cart_items WHERE user_id = ${userId}::uuid FOR UPDATE`;
-      }
-
       const cartItems = await tx.cartItem.findMany({
         where: { user_id: userId },
         include: {
@@ -275,7 +333,7 @@ export class OrdersService implements OnModuleInit, OnModuleDestroy {
         (a.variant_id ?? a.produk_varian.id).localeCompare(b.variant_id ?? b.produk_varian.id),
       );
 
-      // Reserve stock atomically inside the same PostgreSQL transaction
+      // Reserve stock atomically inside the same SQLite transaction
       let subtotal = 0;
       const orderItemsPayload: Array<{
         variant_id: string;
@@ -317,9 +375,6 @@ export class OrdersService implements OnModuleInit, OnModuleDestroy {
       let appliedPromoCode: string | null = null;
 
       if (cleanPromo) {
-        if (typeof tx.$executeRaw === 'function') {
-          await tx.$executeRaw`SELECT id FROM promo_codes WHERE code = ${cleanPromo} FOR UPDATE`;
-        }
         const promo = await tx.promoCode.findUnique({ where: { code: cleanPromo } });
         const now = new Date();
         if (!promo || !promo.is_active) {
@@ -528,14 +583,32 @@ export class OrdersService implements OnModuleInit, OnModuleDestroy {
     const prevGrandTotal = Math.round(Number(order.grand_total || 0));
     const newGrandTotal = Math.max(0, Math.round(subtotal - discount + verifiedCost));
 
+    // Kalau order sudah pending dan total berubah, transaksi Midtrans lama harus
+    // benar-benar ditutup dulu; kalau tidak bisa, tolak perubahan agar pembayaran
+    // tidak masuk dengan nominal lama lalu ditolak webhook.
+    if (currentStatus === 'pending' && prevGrandTotal !== newGrandTotal && this.paymentService) {
+      const oldTxClosed = await this.paymentService.cancelMidtransTransaction(orderId);
+      if (!oldTxClosed) {
+        throw new ConflictException(
+          'Pembayaran pesanan ini masih diproses. Selesaikan pembayaran sebelumnya atau coba lagi beberapa saat.',
+        );
+      }
+    }
+
+    // Pesanan gratis (total 0, mis. promo 100%): tidak ada yang bisa dibayar lewat
+    // Midtrans, jadi langsung tandai paid supaya tidak nyangkut di pending selamanya.
+    const isFreeOrder = newGrandTotal === 0;
+
     const updated = await this.prisma.order.updateMany({
       where: {
         id: orderId,
         user_id: userId,
-        status: { in: ['draft', 'pending'] },
+        status: currentStatus,
+        ...(currentStatus === 'pending' ? { grand_total: order.grand_total } : {}),
       },
       data: {
-        status: 'pending',
+        status: isFreeOrder ? 'paid' : 'pending',
+        ...(isFreeOrder ? { payment_method: 'Promo (Gratis)' } : {}),
         customer_name: customerName,
         customer_phone: customerPhone,
         shipping_address: shippingAddress,
@@ -557,30 +630,35 @@ export class OrdersService implements OnModuleInit, OnModuleDestroy {
       throw new ConflictException('Status pesanan berubah secara bersamaan, silakan muat ulang.');
     }
 
-    if (currentStatus === 'pending' && prevGrandTotal !== newGrandTotal && this.paymentService) {
-      await this.paymentService.cancelMidtransTransaction(orderId);
-    }
-
-    // Best-effort profile sync
+    // Best-effort profile sync: hanya isi field yang masih kosong, jangan
+    // menimpa identitas pembeli dengan data penerima (mis. kirim ke orang lain).
     try {
-      await this.prisma.user.update({
+      const currentUser = await this.prisma.user.findUnique({
         where: { id_user: userId },
-        data: {
-          nama_user: customerName,
-          no_hp: customerPhone,
-          alamat: shippingAddress,
-        },
+        select: { nama_user: true, no_hp: true, alamat: true },
       });
+      if (currentUser) {
+        const profileUpdate: { nama_user?: string; no_hp?: string; alamat?: string } = {};
+        if (!currentUser.nama_user || !currentUser.nama_user.trim()) profileUpdate.nama_user = customerName;
+        if (!currentUser.no_hp || !currentUser.no_hp.trim()) profileUpdate.no_hp = customerPhone;
+        if (!currentUser.alamat || !currentUser.alamat.trim()) profileUpdate.alamat = shippingAddress;
+        if (Object.keys(profileUpdate).length > 0) {
+          await this.prisma.user.update({
+            where: { id_user: userId },
+            data: profileUpdate,
+          });
+        }
+      }
     } catch {
       // ignore profile sync failure
     }
 
-    this.eventsService.emitOrderUpdate(orderId, userId, 'pending');
+    this.eventsService.emitOrderUpdate(orderId, userId, isFreeOrder ? 'paid' : 'pending');
 
     return {
       success: true,
       order_id: orderId,
-      status: 'pending',
+      status: isFreeOrder ? 'paid' : 'pending',
       shipping_courier: matchedRate.name,
       shipping_cost: verifiedCost,
       grand_total: newGrandTotal,
@@ -621,6 +699,15 @@ export class OrdersService implements OnModuleInit, OnModuleDestroy {
       );
     }
 
+    if (currentStatus === 'pending' && this.paymentService) {
+      const closed = await this.paymentService.cancelMidtransTransaction(orderId);
+      if (!closed) {
+        throw new ConflictException(
+          'Pembayaran pesanan ini sedang diproses atau sudah berhasil. Silakan muat ulang status pesanan.',
+        );
+      }
+    }
+
     try {
       await this.prisma.$transaction(async (tx) => {
         const updated = await tx.order.updateMany({
@@ -647,10 +734,6 @@ export class OrdersService implements OnModuleInit, OnModuleDestroy {
       if (err instanceof ConflictException) throw err;
       this.logger.error(`Cancel order ${orderId} failed:`, err);
       throw new InternalServerErrorException('Gagal membatalkan pesanan');
-    }
-
-    if (currentStatus === 'pending' && this.paymentService) {
-      await this.paymentService.cancelMidtransTransaction(orderId);
     }
 
     this.eventsService.emitOrderUpdate(orderId, userId, 'cancelled');

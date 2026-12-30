@@ -112,7 +112,7 @@ function OverviewTab() {
     const loadStats = async () => {
       try {
         const res = await apiFetch(
-          '/analytics/dashboard',
+          `/analytics/dashboard?timeframe=${encodeURIComponent(timeFrame)}`,
           { signal: controller.signal },
           15000,
         );
@@ -146,7 +146,7 @@ function OverviewTab() {
       window.clearTimeout(timeoutId);
       controller.abort();
     };
-  }, [statsReloadKey]);
+  }, [statsReloadKey, timeFrame]);
 
   const {
     // totalRevenue and totalOrders come from periodStats
@@ -269,7 +269,11 @@ function OverviewTab() {
         } else {
           toast.add({ type: 'info', title: res.message || 'Tidak ditemukan pola bundling dari data transaksi saat ini.' });
         }
-        const statsRes = await apiFetch('/analytics/dashboard', { method: 'GET' }, 15000);
+        const statsRes = await apiFetch(
+          `/analytics/dashboard?timeframe=${encodeURIComponent(timeFrame)}`,
+          { method: 'GET' },
+          15000,
+        );
         const statsData = await statsRes.json().catch(() => ({}));
         if (!statsRes.ok) throw new Error(statsData.error || 'Gagal memperbarui statistik dashboard.');
         if (statsData.success) {
@@ -293,6 +297,24 @@ function OverviewTab() {
     try {
     const { default: jsPDFLib } = await import('jspdf');
     const { default: autoTable } = await import('jspdf-autotable');
+    let pdfTopProducts = topProducts;
+    if (mode !== timeFrame) {
+      const modeRes = await apiFetch(
+        `/analytics/dashboard?timeframe=${encodeURIComponent(mode)}`,
+        { method: 'GET' },
+        15000,
+      );
+      const modeData = await modeRes.json().catch(() => ({}));
+      if (!modeRes.ok || !modeData?.success || !Array.isArray(modeData.topProducts)) {
+        toast.add({
+          type: 'error',
+          title: 'Gagal mengekspor PDF',
+          description: 'Data produk terlaris untuk periode yang dipilih gagal dimuat.',
+        });
+        return;
+      }
+      pdfTopProducts = modeData.topProducts;
+    }
     const doc = new jsPDFLib();
     const pageWidth = doc.internal.pageSize.getWidth();
     const pageHeight = doc.internal.pageSize.getHeight();
@@ -454,8 +476,8 @@ function OverviewTab() {
     y = checkPageBreak(y, 60);
     y = drawSectionTitle('Produk Terlaris — Top 5', y);
 
-    if (topProducts.length > 0) {
-      const topProductsData = topProducts.map((p, index) => [
+    if (pdfTopProducts.length > 0) {
+      const topProductsData = pdfTopProducts.map((p, index) => [
         `${index + 1}`,
         p.nama,
         `${p.terjual} pcs`,

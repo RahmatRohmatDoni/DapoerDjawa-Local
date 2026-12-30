@@ -52,7 +52,7 @@ export class HttpExceptionFilter implements ExceptionFilter {
       );
       return response
         .status(HttpStatus.SERVICE_UNAVAILABLE)
-        .json({ error: 'Database lokal tidak dapat dijangkau. Pastikan PostgreSQL aktif.' });
+        .json({ error: 'Database lokal SQLite tidak dapat diakses. Pastikan migrasi Prisma sudah dijalankan.' });
     }
 
     if (exception instanceof Prisma.PrismaClientValidationError) {

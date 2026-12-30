@@ -64,6 +64,64 @@ function buildMergedCookieHeader(request: NextRequest, setCookies: string[]): st
     .join('; ');
 }
 
+type RefreshOutcome = {
+  claims: TokenClaims | null;
+  setCookies: string[];
+};
+
+// Single-flight: beberapa request paralel (dokumen + RSC/prefetch) bisa tiba bersamaan
+// dengan refresh token yang sama. Backend merotasi token secara atomik, jadi hanya
+// satu panggilan yang boleh jalan; sisanya menunggu hasil yang sama supaya tidak
+// memicu 401 + cookie penghapus yang me-logout user.
+const refreshInFlight = new Map<string, Promise<RefreshOutcome>>();
+
+async function refreshViaBackend(refreshToken: string, backendUrl: string): Promise<RefreshOutcome> {
+  const existing = refreshInFlight.get(refreshToken);
+  if (existing) return existing;
+
+  const task = (async (): Promise<RefreshOutcome> => {
+    try {
+      const refreshRes = await fetch(`${backendUrl}/auth/refresh`, {
+        method: 'POST',
+        headers: {
+          cookie: `${REFRESH_COOKIE}=${refreshToken}`,
+        },
+        signal: AbortSignal.timeout(5000),
+      });
+      if (refreshRes.ok) {
+        const body = (await refreshRes.json().catch(() => null)) as {
+          user?: { id?: string; email?: string; role?: string };
+        } | null;
+        if (body?.user?.id) {
+          return {
+            claims: {
+              sub: body.user.id,
+              email: body.user.email,
+              role: (body.user.role || 'user').toLowerCase(),
+            },
+            setCookies: extractSetCookies(refreshRes.headers),
+          };
+        }
+        return { claims: null, setCookies: [] };
+      }
+      if (refreshRes.status === 401 || refreshRes.status === 403) {
+        return { claims: null, setCookies: extractSetCookies(refreshRes.headers) };
+      }
+      return { claims: null, setCookies: [] };
+    } catch {
+      // Backend unreachable -> fail closed di pemanggil
+      return { claims: null, setCookies: [] };
+    }
+  })();
+
+  refreshInFlight.set(refreshToken, task);
+  const cleanup = () => {
+    refreshInFlight.delete(refreshToken);
+  };
+  task.then(cleanup, cleanup);
+  return task;
+}
+
 export async function proxy(request: NextRequest) {
   const { pathname } = request.nextUrl;
   const needsAuth = AUTH_REQUIRED.some((p) => pathname === p || pathname.startsWith(`${p}/`));
@@ -82,31 +140,12 @@ export async function proxy(request: NextRequest) {
   // Attempt transparent refresh via local backend when access token expired but refresh token exists
   if (!claims && refreshToken) {
     const backendUrl = (process.env.BACKEND_INTERNAL_URL || 'http://127.0.0.1:3001').replace(/\/+$/, '');
-    try {
-      const refreshRes = await fetch(`${backendUrl}/auth/refresh`, {
-        method: 'POST',
-        headers: {
-          cookie: `${REFRESH_COOKIE}=${refreshToken}`,
-        },
-        signal: AbortSignal.timeout(5000),
-      });
-      if (refreshRes.ok) {
-        const body = (await refreshRes.json().catch(() => null)) as {
-          user?: { id?: string; email?: string; role?: string };
-        } | null;
-        if (body?.user?.id) {
-          claims = {
-            sub: body.user.id,
-            email: body.user.email,
-            role: (body.user.role || 'user').toLowerCase(),
-          };
-          refreshedSetCookies.push(...extractSetCookies(refreshRes.headers));
-        }
-      } else if (refreshRes.status === 401 || refreshRes.status === 403) {
-        clearingSetCookies.push(...extractSetCookies(refreshRes.headers));
-      }
-    } catch {
-      // Backend unreachable -> fail closed below
+    const outcome = await refreshViaBackend(refreshToken, backendUrl);
+    if (outcome.claims) {
+      claims = outcome.claims;
+      refreshedSetCookies.push(...outcome.setCookies);
+    } else if (outcome.setCookies.length > 0) {
+      clearingSetCookies.push(...outcome.setCookies);
     }
   }
 

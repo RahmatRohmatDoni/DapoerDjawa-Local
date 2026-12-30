@@ -1,6 +1,6 @@
-# DapoerDjawa (100% Lokal)
+# DapoerDjawa (Lokal)
 
-Aplikasi full-stack e-commerce kue kering rumahan **DapoerDjawa** (Balikpapan) yang berjalan **100% lokal / offline**.
+Aplikasi full-stack e-commerce kue kering rumahan **DapoerDjawa** (Balikpapan) yang berjalan lokal di satu mesin.
 
 ## Tech Stack
 
@@ -8,21 +8,29 @@ Aplikasi full-stack e-commerce kue kering rumahan **DapoerDjawa** (Balikpapan) y
 | --- | --- |
 | Frontend | Next.js 16 (App Router), React 19, TypeScript, Tailwind CSS v4 (`http://localhost:3000`) |
 | Backend | NestJS 11, TypeScript, Swagger (`http://localhost:3001`, Docs: `/api/docs`) |
-| Database & ORM | PostgreSQL Native (`127.0.0.1:5432/dapoerdjawa_local`), Prisma ORM 6, `psql` CLI |
-| Fitur Lokal | JWT HttpOnly Cookie (`@gmail.com`), Mock Payment & Shipping, Disk Storage (`backend/uploads/`), NestJS SSE, Mailpit / Console OTP |
+| Database & ORM | SQLite (`backend/prisma/dev.db`), Prisma ORM 6 |
+| Pembayaran | Midtrans Snap — sandbox (`MIDTRANS_IS_PRODUCTION=false`) atau mock lokal |
+| Pengiriman | Biteship (`biteship_test.` key = sandbox) atau mock lokal |
+| Fitur Lokal | JWT HttpOnly Cookie (`@gmail.com`), Disk Storage (`backend/uploads/`), NestJS SSE, Mailpit / Console OTP |
 
----
+## Struktur Folder
+
+```
+backend/                 NestJS API + Prisma (schema, migrasi, seed) + SQLite dev.db
+frontend/                Next.js storefront + dashboard admin
+docs/prd/                Dokumen PRD (per fitur + gabungan)
+docs/data/               Dataset penjualan historis (CSV + XLSX, tidak masuk Git)
+tools/mailpit/           mailpit.exe untuk email lokal (opsional)
+.github/workflows/ci.yml CI: typecheck + test backend, lint + build frontend
+```
 
 ## Prasyarat
 
 - **Git**
 - **Node.js v20+** (disarankan v22 LTS) & **npm**
-- **PostgreSQL 15+** (diuji pada PostgreSQL 19; disarankan set password user `postgres` = `123` agar langsung cocok dengan `.env`)
-- *(Mailpit untuk Windows x64 sudah disertakan langsung di folder `mailpit-windows-amd64/`, tidak perlu install terpisah.)*
+- *(Opsional)* Mailpit untuk Windows x64 sudah disertakan di `tools/mailpit/mailpit.exe`
 
----
-
-## Cara Menjalankan di PC / Laptop Lain
+## Cara Menjalankan
 
 ### 1. Clone Repository
 
@@ -31,25 +39,14 @@ git clone https://github.com/RahmatRohmatDoni/DapoerDjawa-Local.git DapoerDjawa
 Set-Location DapoerDjawa
 ```
 
-### 2. Buat Database Kosong (`dapoerdjawa_local`)
+### 2. Install Dependency, Migrasi, & Seed Database
 
-Pastikan service PostgreSQL berjalan, lalu buat database via `psql` (atau lewat pgAdmin 4):
-
-```powershell
-$env:PGPASSWORD = "123"
-& "C:\Program Files\PostgreSQL\19\bin\psql.exe" -h 127.0.0.1 -p 5432 -U postgres -c "CREATE DATABASE dapoerdjawa_local;"
-```
-
-*(Sesuaikan angka versi folder PostgreSQL dan password jika berbeda. Jika password/port PostgreSQL di PC baru bukan `postgres:123` / `5432`, ubah `DATABASE_URL` di `backend/.env`.)*
-
-### 3. Install Dependency, Migrasi, & Seed Database
-
-File `backend/.env` dan `frontend/.env.local` sudah ikut di repository.
+File `backend/.env` dan `frontend/.env.local` sudah ikut di repository (mode sandbox Midtrans + Biteship).
 
 ```powershell
 # Backend
 Set-Location backend
-npm install
+npm install                 # otomatis menjalankan prisma generate
 npx prisma migrate deploy
 npm run db:seed
 
@@ -58,9 +55,9 @@ Set-Location ..\frontend
 npm install
 ```
 
-> `npm run db:seed` otomatis menyalin 36 foto produk + 5 banner dari `frontend/public/foto/` ke `backend/uploads/`, membuat akun awal, 12 produk (24 varian stok 50), 5 banner, 4 promo, dan 63 wilayah pengiriman. Jika ingin 876 transaksi historis & aturan FP-Growth ikut terisi saat seed, salin `Data Penjualan\data_penjualan_dapoerdjawa.csv` ke folder `Data Penjualan\` sebelum menjalankan `npm run db:seed`.
+> `npm run db:seed` menyalin 36 foto produk + 5 banner dari `frontend/public/foto/` ke `backend/uploads/`, membuat akun awal, 12 produk (24 varian stok 50), 5 banner, 4 promo, 63 wilayah pengiriman, dan mengimpor 876 transaksi historis dari `docs/data/data_penjualan_dapoerdjawa.csv` bila file ada.
 
-### 4. Jalankan Aplikasi (PowerShell)
+### 3. Jalankan Aplikasi (PowerShell)
 
 **Terminal 1 — Backend (`http://localhost:3001`)**
 ```powershell
@@ -76,29 +73,22 @@ npm run dev
 
 **Terminal 3 *(Opsional)* — Mailpit Email Lokal (`http://localhost:8025`)**
 ```powershell
-.\mailpit-windows-amd64\mailpit.exe
+.\tools\mailpit\mailpit.exe
 ```
 *(Menangkap email OTP registrasi, reset password, dan undangan admin ke `http://localhost:8025`. Jika tidak dinyalakan, OTP & tautan tetap tercetak di terminal backend.)*
 
----
+## Mode Pembayaran & Pengiriman
 
-## Sinkronisasi Antar PC / Laptop
+| Mode | Backend `.env` | Frontend `.env.local` | Perilaku |
+| --- | --- | --- | --- |
+| Sandbox (default repo) | `PAYMENT_PROVIDER=midtrans`, `SHIPPING_PROVIDER=biteship`, `MIDTRANS_IS_PRODUCTION=false` | `NEXT_PUBLIC_PAYMENT_PROVIDER=midtrans`, `NEXT_PUBLIC_SHIPPING_PROVIDER=biteship`, `NEXT_PUBLIC_MIDTRANS_ENV=sandbox` | Snap sandbox Midtrans + API Biteship sandbox (`biteship_test.` key). Uang & ongkir tidak nyata. |
+| Mock (offline penuh) | `PAYMENT_PROVIDER=mock`, `SHIPPING_PROVIDER=mock` | `NEXT_PUBLIC_PAYMENT_PROVIDER=mock`, `NEXT_PUBLIC_SHIPPING_PROVIDER=mock` | Tanpa internet/akun: popup simulasi (`/payment/mock/simulate`) dan simulasi status kirim (`/biteship/mock/advance`). |
 
-- **Update kode**: `git pull` → jalankan `npm install` jika `package.json` berubah → jalankan `npx prisma migrate deploy` di `backend/` jika folder `prisma/migrations/` berubah → restart server.
-- **Samakan isi data database antar PC *(opsional)***: database PostgreSQL lokal tidak ikut Git. Export di PC asal lalu restore di PC tujuan:
-  ```powershell
-  # Export di PC asal
-  $env:PGPASSWORD = "123"
-  & "C:\Program Files\PostgreSQL\19\bin\pg_dump.exe" -h 127.0.0.1 -p 5432 -U postgres -d dapoerdjawa_local --clean --if-exists -f "dapoerdjawa_local.sql"
-
-  # Restore di PC tujuan
-  $env:PGPASSWORD = "123"
-  $env:PGCLIENTENCODING = "UTF8"
-  & "C:\Program Files\PostgreSQL\19\bin\psql.exe" -h 127.0.0.1 -p 5432 -U postgres -d dapoerdjawa_local -f "dapoerdjawa_local.sql"
-  ```
-  *(Jika ada foto baru yang di-upload lewat dashboard, salin juga folder `backend/uploads/`.)*
-
----
+- Endpoint mock hanya aktif saat provider = `mock` (selain itu 403).
+- Sandbox Midtrans/Biteship mengirim webhook ke URL publik, bukan localhost. Untuk update status otomatis saat lokal, jalankan tunnel (cloudflared/ngrok) ke port 3001 lalu set:
+  - Midtrans Notification URL: `https://<tunnel>/payment/webhook`
+  - Biteship Webhook URL: `https://<tunnel>/biteship/webhook`
+- Frontend membaca `NEXT_PUBLIC_*` dan CSP `next.config.ts` saat build, jadi setelah mengubah `frontend/.env.local` jalankan ulang `npm run dev` / `npm run build`.
 
 ## Endpoint & Akun Awal (Seeded)
 
@@ -115,11 +105,16 @@ npm run dev
 
 Kode promo aktif: `LEBARAN26`, `IMLEK26`, `NATAL26`, `HAMPERS26`.
 
----
+## Sinkronisasi Antar PC / Laptop
+
+- **Update kode**: `git pull` → `npm install` jika `package.json` berubah → `npx prisma migrate deploy` di `backend/` jika migrasi bertambah → restart server.
+- **Database SQLite**: file `backend/prisma/dev.db` tidak ikut Git. Salin file itu (dan folder `backend/uploads/` bila ada upload baru) untuk memindahkan data.
+- **Reset database**: hentikan backend, hapus `backend/prisma/dev.db`, lalu `npx prisma migrate deploy && npm run db:seed`.
 
 ## Troubleshooting Cepat
 
-- **`P1000` (Authentication failed)**: Sesuaikan user/password `DATABASE_URL` di `backend/.env` dengan PostgreSQL di PC tersebut.
-- **`P1001` (Can't reach database)**: Jalankan service `postgresql-x64-*` di Windows Services (`services.msc`).
-- **Foto produk/banner 404**: Jalankan `npm run db:seed` di `backend/` agar aset disalin ke `backend/uploads/`.
-- **Login gagal / 401**: Pastikan `JWT_SECRET` di `backend/.env` dan `frontend/.env.local` sama, dan akses lewat `http://localhost:3000`.
+- **`SQLITE_BUSY` / database terkunci**: pastikan tidak ada dua proses backend berjalan; hentikan `start:dev` lalu jalankan ulang.
+- **Foto produk/banner 404**: jalankan `npm run db:seed` di `backend/` agar aset disalin ke `backend/uploads/`.
+- **Login gagal / 401**: pastikan `JWT_SECRET` di `backend/.env` dan `frontend/.env.local` sama, dan akses lewat `http://localhost:3000`.
+- **Snap popup tidak muncul / diblokir CSP**: pastikan `NEXT_PUBLIC_PAYMENT_PROVIDER=midtrans` dan `NEXT_PUBLIC_MIDTRANS_CLIENT_KEY` terisi, lalu restart/rebuild frontend.
+- **Status tidak berubah setelah bayar**: webhook belum masuk — cek tunnel dan URL notification di atas.

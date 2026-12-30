@@ -113,15 +113,18 @@ export default function CartClient() {
       }
     },
     onMutate: async ({ id, nextQty }) => {
+      await queryClient.cancelQueries({ queryKey: ['cart', userId] });
       const previousCart = queryClient.getQueryData<CartItem[]>(['cart', userId]);
       queryClient.setQueryData<CartItem[]>(['cart', userId], (old = []) =>
         old.map((item) => {
           if (item.id !== id) return item;
-          if (nextQty < 1 || nextQty > item.stok) return item;
+          if (nextQty < 1) return item;
+          // Menurunkan qty selalu boleh (stok bisa saja sudah turun di bawah qty keranjang);
+          // menaikkan tetap dibatasi stok.
+          if (nextQty > item.stok && nextQty > item.qty) return item;
           return { ...item, qty: nextQty };
         })
       );
-      await queryClient.cancelQueries({ queryKey: ['cart', userId] });
       return { previousCart };
     },
     onError: (error: Error, _variables, context) => {
@@ -145,7 +148,9 @@ export default function CartClient() {
     const item = latestCart.find((c) => c.id === id);
     if (!item) return;
     const nextQty = item.qty + delta;
-    if (nextQty < 1 || nextQty > item.stok) return;
+    if (nextQty < 1) return;
+    // Turunkan selalu boleh walau stok sudah di bawah qty; naikkan dibatasi stok.
+    if (delta > 0 && nextQty > item.stok) return;
     updateQtyMutation.mutate({ id, nextQty });
   };
 
@@ -175,6 +180,8 @@ export default function CartClient() {
 
   const subtotal = cartItems.reduce((total, item) => total + item.price * item.qty, 0);
   const cartProductNames = Array.from(new Set(cartItems.map((item) => item.name)));
+  const isCartMutating =
+    updateQtyMutation.isPending || removeItemMutation.isPending || clearCartMutation.isPending;
 
   const checkoutMutation = useMutation({
     mutationFn: async ({ promoCode }: { discountAmount: number; promoCode: string | null }) => {
@@ -269,8 +276,9 @@ export default function CartClient() {
             subtotal={subtotal}
             cartCount={cartItems.length}
             isCartLoading={isCartBusy}
+            isCartMutating={isCartMutating}
             onCheckout={(d, p) => {
-              if (checkoutMutation.isPending) return;
+              if (checkoutMutation.isPending || isCartMutating) return;
               checkoutMutation.mutate({ discountAmount: d, promoCode: p });
             }}
             isCheckoutLoading={checkoutMutation.isPending}
